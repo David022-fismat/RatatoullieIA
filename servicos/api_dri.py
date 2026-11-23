@@ -7,7 +7,8 @@ API da calculadora DRI (a versão de verdade). O Mockoon (mocks/dri.json) imita 
 Rotas:
     GET  /saude   -> {"status": "ok"}
     POST /dri     corpo: {"sexo": "F", "idade": 30, "altura_cm": 165, "peso_kg": 62,
-                          "atividade": "pouco_ativo", "gestante": false, "amamentando": false}
+                          "atividade": "pouco_ativo", "gestante": false, "amamentando": false,
+                          "metodo": "eer2023"}      # metodo opcional: "eer2023" (padrão) ou "anjos"
                   200: metas do dia e por refeição (ver agents/calculadora_dri.py)
                   422: perfil fora do escopo ou inválido -> {"erro": "...", "tipo": "fora_do_escopo" | "invalido"}
 
@@ -51,7 +52,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(f"faltam campos: {', '.join(faltando)}")
             metas = calcular_dri(corpo["sexo"], float(corpo["idade"]), float(corpo["altura_cm"]),
                                  float(corpo["peso_kg"]), corpo["atividade"],
-                                 gestante=bool(corpo.get("gestante")), amamentando=bool(corpo.get("amamentando")))
+                                 gestante=bool(corpo.get("gestante")), amamentando=bool(corpo.get("amamentando")),
+                                 metodo=corpo.get("metodo") or "eer2023")
         except ForaDoEscopo as e:
             return self._responder(422, {"erro": str(e), "tipo": "fora_do_escopo"})
         except (ValueError, TypeError, json.JSONDecodeError) as e:

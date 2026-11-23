@@ -1,0 +1,837 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tcolorbox}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{fundo}{RGB}{246,246,243}
+\definecolor{destaque}{RGB}{40,90,140}
+\definecolor{suave}{RGB}{225,234,244}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{fundo},frame=single,rulecolor=\color{gray!40},
+        breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,
+        literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ã}{{\~a}}1 {õ}{{\~o}}1
+                 {ç}{{\c{c}}}1 {ê}{{\^e}}1 {â}{{\^a}}1 {ô}{{\^o}}1 {×}{{$\times$}}1 {·}{{$\cdot$}}1
+                 {≥}{{$\geq$}}1 {≤}{{$\leq$}}1 {→}{{$\to$}}1}
+\newtcolorbox{caixa}[1][]{colback=fundo,colframe=destaque,boxrule=0.6pt,arc=2pt,#1}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\renewcommand{\contentsname}{Sumário}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\figurename}{Figura}
+\newcommand{\kcal}{\,\text{kcal}}
+\newcommand{\arq}[1]{\texttt{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{\textbf{RatatouilleIA}\\[0.3em]\large O Planejador: das metas nutricionais aos pratos com gramas}
+\author{Documentação técnica do cronograma por ingredientes}
+\date{Novembro de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{caixa}[title=Resumo]
+O Planejador recebe o perfil de uma pessoa adulta (sexo, idade, altura, peso, atividade física e região) e
+devolve, para cada refeição do dia, as \textbf{metas nutricionais} e \textbf{todas as combinações de prato
+que respeitam as restrições do prato}, cada uma com a quantidade em gramas de cada alimento ajustada a essas
+metas. Ele tem três partes:
+\begin{enumerate}[leftmargin=1.6em,itemsep=0pt]
+  \item a \textbf{calculadora DRI}, que define as metas de energia e nutrientes do dia e de cada refeição;
+  \item a \textbf{despensa}, a lista dos alimentos que os brasileiros costumam comer em cada refeição, com a
+        porção típica e os nutrientes de cada um;
+  \item o \textbf{Montador}, que combina os alimentos da despensa e calcula as gramas para que cada prato tenha
+        a energia da refeição, pelo menos a proteína mínima, proteína, carboidrato e gordura nas faixas
+        aceitáveis da DRI, sódio dentro do limite e o mínimo de frutas e legumes da OMS.
+\end{enumerate}
+A escolha das três opções mostradas à pessoa é feita depois, pelo Avaliador, que tem documentação própria.
+Nenhuma parte do Planejador usa modelos de linguagem: tudo é feito por regras e cálculos que podem ser
+reproduzidos e auditados.
+\end{caixa}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Visão geral}
+
+\subsection{O que entra e o que sai}
+
+\textbf{Entrada:} o perfil da pessoa.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{3.3cm}L{4.4cm}X}
+\toprule
+Campo & Valores & Observação \\
+\midrule
+\arq{sexo} & \arq{F} ou \arq{M} & \\
+\arq{idade} & anos & a partir de 19 anos \\
+\arq{altura\_cm}, \arq{peso\_kg} & números & \\
+\arq{atividade} & \arq{inativo}, \arq{pouco\_ativo}, \arq{ativo}, \arq{muito\_ativo} & \\
+\arq{metodo} & \arq{eer2023} (padrão) ou \arq{anjos} & como as calorias do dia são estimadas \\
+\arq{regiao} & Norte, Nordeste, Centro-Oeste, Sudeste, Sul ou Brasil & define quais alimentos entram \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Saída:} para cada uma das quatro refeições (café da manhã, almoço, lanche e jantar):
+\begin{itemize}[leftmargin=1.4em,itemsep=0pt]
+  \item as metas da refeição (energia, proteína, carboidrato, gordura, fibra e limite de sódio);
+  \item todas as combinações de prato que respeitam as restrições do prato, cada uma com as gramas de cada
+        alimento e os totais de nutrientes.
+\end{itemize}
+
+\subsection{O fluxo}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  caixa/.style={draw=destaque,fill=suave,rounded corners=2pt,align=center,font=\small,
+                minimum height=1.25cm,text width=2.0cm},
+  dado/.style={draw=gray!60,fill=fundo,rounded corners=2pt,align=center,font=\footnotesize,
+               minimum height=0.95cm,text width=2.0cm},
+  fora/.style={draw=gray!50,dashed,rounded corners=2pt,align=center,font=\footnotesize,color=gray,
+               minimum height=0.95cm,text width=2.0cm},
+  seta/.style={-{Stealth[length=2.2mm]},thick,color=destaque!80!black},
+  rot/.style={font=\scriptsize,color=black!70,align=center}]
+\node[dado]  (perfil) at (0,0)    {Perfil\\da pessoa};
+\node[caixa] (dri)    at (3.4,0)  {Calculadora\\DRI};
+\node[caixa] (mont)   at (6.8,0)  {Montador};
+\node[dado]  (comb)   at (10.2,0) {Combinações\\com gramas};
+\node[fora]  (aval)   at (13.6,0) {Avaliador\\(outro documento)};
+\node[caixa] (desp)   at (6.8,-2.4) {Despensa};
+\node[dado,text width=2.6cm]  (pof)    at (4.0,-4.5) {POF 2017--2018\\(IBGE)};
+\node[dado,text width=2.6cm]  (tbca)   at (9.6,-4.5) {TBCA sem\\receitas};
+\draw[seta] (perfil) -- (dri);
+\draw[seta] (dri) -- node[rot,above]{metas} (mont);
+\draw[seta] (mont) -- (comb);
+\draw[seta,dashed,color=gray] (comb) -- (aval);
+\draw[seta] (desp) -- node[rot,right]{alimentos, porções\\e nutrientes} (mont);
+\draw[seta] (pof) -- node[rot,left,pos=0.45]{o que se come\\e quanto} (desp);
+\draw[seta] (tbca) -- node[rot,right,pos=0.45]{nutrientes\\por 100 g} (desp);
+\end{tikzpicture}
+\caption{O Planejador. A calculadora diz \emph{quanto} a pessoa precisa; a despensa diz \emph{com o que} montar
+o prato; o Montador junta as duas coisas e calcula as gramas.}
+\end{figure}
+
+\subsection{Onde fica cada parte}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{L{6.4cm}X}
+\toprule
+Arquivo & Papel \\
+\midrule
+\arq{agents/calculadora\_dri.py} & metas de energia e nutrientes do dia e de cada refeição \\
+\arq{servicos/api\_dri.py} & a calculadora como API HTTP \\
+\arq{agents/cliente\_dri.py} & pede as metas à API; se ela cair, calcula localmente \\
+\arq{scripts/preparar\_despensa.py} & monta a despensa a partir da POF e da TBCA \\
+\arq{kb/cronograma/despensa.csv} & a despensa pronta \\
+\arq{agents/cliente\_kb.py} & lê a despensa e a TBCA pela API da base de conhecimento \\
+\arq{agents/montador\_ingredientes.py} & combinações com gramas ajustadas às metas \\
+\arq{agents/cronograma.py} & junta o Planejador e o Avaliador; faz a troca de alimento pelo SOM \\
+\arq{mocks/*.json} & as APIs simuladas no Mockoon \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%=====================================================================
+\section{Calculadora DRI: as metas}
+
+A calculadora segue as \emph{Dietary Reference Intakes} (DRI) das National Academies, a mesma base da
+calculadora do USDA.
+
+\subsection{Energia do dia}
+
+Há dois métodos, escolhidos pelo campo \arq{metodo}.
+
+\textbf{EER 2023 (padrão).} Uma equação por sexo e nível de atividade (Tabela S-1 da DRI de 2023):
+\[
+  E = a + b\cdot\text{idade} + c\cdot\text{altura} + d\cdot\text{peso}.
+\]
+
+\begin{center}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Sexo & Atividade & $a$ & $b$ (idade) & $c$ (altura) & $d$ (peso) \\
+\midrule
+M & inativo      & 753,07  & $-10{,}83$ & 6,50  & 14,10 \\
+M & pouco ativo  & 581,47  & $-10{,}83$ & 8,30  & 14,94 \\
+M & ativo        & 1004,82 & $-10{,}83$ & 6,52  & 15,91 \\
+M & muito ativo  & $-517{,}88$ & $-10{,}83$ & 15,61 & 19,11 \\
+F & inativo      & 584,90  & $-7{,}01$  & 5,72  & 11,71 \\
+F & pouco ativo  & 575,77  & $-7{,}01$  & 6,60  & 12,14 \\
+F & ativo        & 710,25  & $-7{,}01$  & 6,54  & 12,34 \\
+F & muito ativo  & 511,83  & $-7{,}01$  & 9,07  & 12,56 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Anjos (ajustado para brasileiros).} $E = \text{TMB}_{\text{Anjos}} \times \text{NAF}$, com a taxa
+metabólica basal pela equação de Anjos, Wahrlich e Vasconcellos e o nível de atividade física escolhido
+dentro das faixas da FAO (1,40; 1,55; 1,75; 2,00). Os detalhes, a justificativa e as limitações estão em
+\arq{docs/energia\_anjos.pdf}.
+
+\subsection{Metas do dia}
+
+A partir de $E$, as demais metas seguem as regras da DRI:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{3.2cm}XL{3.9cm}}
+\toprule
+Meta & Regra & Fonte \\
+\midrule
+Proteína (meta)     & $\max(0{,}8\ \text{g/kg},\ 15\%\ \text{de}\ E)$, dentro de 10\%--35\% de $E$ & RDA e AMDR \\
+Carboidrato (meta)  & $\max(130\ \text{g},\ 55\%\ \text{de}\ E)$, dentro de 45\%--65\% de $E$ & RDA e AMDR \\
+Gordura (meta)      & $30\%$ de $E$; máximo $35\%$ & AMDR \\
+Fibra               & $14$ g a cada $1000\kcal$ & AI \\
+Sódio               & no máximo $2300$ mg & CDRR (2019) \\
+Gordura saturada, açúcar de adição & menos de $10\%$ de $E$ & Guia Alimentar e diretrizes americanas \\
+Água                & $3{,}7$ L (homens), $2{,}7$ L (mulheres) & AI \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Para converter percentuais de energia em gramas: proteína e carboidrato têm $4\kcal$/g, e gordura tem
+$9\kcal$/g.
+
+\subsection{Metas de cada refeição}
+
+As metas do dia são divididas entre as refeições pela tabela \arq{REPARTICAO}:
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+& Café da manhã & Almoço & Lanche & Jantar \\
+\midrule
+Fração do dia & 20\% & 35\% & 15\% & 30\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Cada meta da refeição é a fração correspondente da meta do dia, inclusive o limite de sódio. A calculadora
+entrega duas metas de proteína por refeição: a \emph{meta} (\arq{proteina\_g}, 15\% da energia), usada na nota
+do Avaliador, e o \emph{mínimo} da DRI (\arq{proteina\_g\_min}, o maior entre $0{,}8$ g/kg e 10\% da energia),
+que o Montador exige de todo prato.
+
+\subsection{Quem fica fora}
+
+Menores de 19 anos, gestantes e lactantes recebem uma recusa (\arq{ForaDoEscopo}) com a recomendação de
+procurar um profissional, porque as necessidades desses grupos são diferentes. Pessoas com IMC na faixa de
+baixo peso ou de obesidade recebem as metas, mas com um aviso: as equações estimam a energia para
+\emph{manter} o peso atual.
+
+%=====================================================================
+\section{A despensa: com quais alimentos montar o prato}
+
+\subsection{Por que a despensa existe}
+
+Depois da calculadora, o Planejador sabe \emph{quanto} a pessoa precisa comer em cada refeição: por exemplo,
+$768\kcal$ e pelo menos $28{,}8$ g de proteína no almoço. Falta decidir \emph{com o que} montar o prato. Para
+isso, o Montador precisa responder três perguntas:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{XL{2.4cm}L{2.4cm}}
+\toprule
+Pergunta & TBCA responde? & POF responde? \\
+\midrule
+1. Quais alimentos fazem sentido nesta refeição? (arroz e feijão no almoço, pão e leite no café) & não & \textbf{sim} \\
+2. Quanto as pessoas costumam comer de cada um? & não & \textbf{sim} \\
+3. Que nutrientes, alérgenos e grau de processamento (NOVA) cada alimento tem? & \textbf{sim} & não \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Nenhuma das duas bases responde tudo sozinha:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item A \textbf{TBCA} (Tabela Brasileira de Composição de Alimentos) tem os nutrientes de 2\,556 alimentos,
+        sempre por 100 g. Mas ela não diz em qual refeição cada alimento é comido nem em que quantidade, e
+        inclui itens que não formam um prato, como molhos, temperos, bebidas, doces e farinhas cruas.
+  \item A \textbf{POF} (Pesquisa de Orçamentos Familiares 2017--2018, do IBGE) registrou o que milhares de
+        brasileiros comeram, em cada refeição, em cada região e em que quantidade. Mas ela não traz os
+        alérgenos, a classificação NOVA e o Nutri-Score de cada alimento, que o app usa e que estão na TBCA.
+\end{itemize}
+
+A \textbf{despensa} junta as duas: é a lista dos alimentos mais comidos em cada refeição e região (da POF),
+com a porção típica de cada um (da POF) e os nutrientes por 100 g (da TBCA).
+
+\begin{caixa}[title=Uma analogia]
+Pense na despensa de uma casa. Quem cozinha não sai comprando todos os 2\,556 alimentos que existem: usa o que
+tem em casa, e em casa tem o que a família costuma comer. A despensa do Planejador é isso: o Montador só
+``cozinha'' com o que os brasileiros realmente comem naquela refeição.
+\end{caixa}
+
+\subsection{O que daria errado sem a despensa}
+
+Se o Montador combinasse direto os alimentos da TBCA, três problemas apareceriam:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Pratos sem sentido.} Nada impediria um almoço de shoyu, farinha de trigo crua, doce de leite
+        e refrigerante, porque a TBCA não diz o que vai em cada refeição.
+  \item \textbf{Quantidades irreais.} A TBCA só dá nutrientes por 100 g. Sem uma porção de referência, o
+        Montador poderia pôr 400 g de alface ou 5 g de arroz para bater as metas. A porção típica da POF
+        mantém as quantidades parecidas com o que as pessoas comem.
+  \item \textbf{Combinações demais.} Só com os grupos da TBCA (920 proteínas animais, 268 cereais e
+        tubérculos, 131 leguminosas, 371 verduras e legumes, 270 frutas) haveria cerca de
+        $3 \times 10^{12}$ combinações de almoço. Com a despensa, são 12\,288.
+\end{enumerate}
+
+A despensa também permite \textbf{regionalizar}: o almoço do Nordeste usa os alimentos mais comidos no
+Nordeste, e o do Sul, os do Sul.
+
+\subsection{Como a despensa é montada}
+
+{\sloppy A despensa, o arquivo \arq{kb/cronograma/despensa.csv}, é gerada uma vez, pelo script
+\arq{scripts/preparar\_despensa.py}, e fica salva no repositório. O arquivo da POF é grande e não vai para o
+git; só o resultado vai. Os passos são:\par}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Cada alimento consumido na POF é ligado ao seu código na TBCA e classificado num grupo do prato,
+        conforme a refeição:
+        \begin{itemize}[itemsep=0pt]
+          \item almoço e jantar: proteína, carboidrato, leguminosa, legumes e fruta;
+          \item café da manhã e lanche: carboidrato, proteína (laticínios, ovos, frios) e fruta.
+        \end{itemize}
+  \item Os feijões ficam no grupo \emph{leguminosa}, e não no da proteína, porque no prato brasileiro o
+        feijão acompanha a carne em vez de substituí-la. A vagem vai para \emph{legumes}.
+  \item Saem os itens que não são um componente do prato: sucos, doces, farinhas e amidos crus, molhos,
+        temperos e pastas (função \arq{serve\_no\_prato}). Alimentos crus só entram como salada ou fruta.
+  \item Para cada região (as cinco e ``Brasil''), refeição e grupo, ficam os \textbf{10 alimentos mais
+        consumidos}, desde que apareçam pelo menos 20 vezes na POF.
+  \item A porção típica é a \textbf{mediana} das quantidades registradas na POF, arredondada para múltiplos
+        de 5 g.
+  \item Os nutrientes por 100 g, a classificação NOVA, o Nutri-Score, os alérgenos e as dietas compatíveis
+        vêm da TBCA.
+\end{enumerate}
+
+O resultado tem 807 linhas e 117 alimentos diferentes. Cada linha é um alimento numa região, refeição e
+grupo.
+
+\begin{caixa}[title=Exemplo: a despensa do almoço (Brasil)]
+\small
+\begin{tabularx}{\linewidth}{L{2.2cm}X}
+Proteína    & carne de boi de segunda (70 g), frango refogado (110 g), frango sem pele (110 g), patinho (90 g),
+              ovo frito (50 g), frango caipira (110 g)\ldots \\
+Carboidrato & arroz polido (100 g), macarrão (105 g), farofa (35 g), mandioca cozida (200 g), arroz integral
+              (125 g), batata frita (110 g)\ldots \\
+Leguminosa  & feijão carioca (140 g), feijão fradinho (140 g), fava (140 g) \\
+Legumes     & alface (25 g), tomate (60 g), repolho (50 g), couve refogada (40 g), pepino (35 g)\ldots \\
+Fruta       & banana (75 g), laranja (180 g), melancia (200 g), manga (140 g), abacaxi (150 g)\ldots \\
+\end{tabularx}
+\vspace{0.3em}
+Entre parênteses, a porção típica da POF. O arroz polido aparece 63\,273 vezes na POF, e o feijão carioca,
+47\,956 vezes.
+\end{caixa}
+
+%=====================================================================
+\section{O Montador: combinações com gramas}
+
+O Montador (\arq{agents/montador\_ingredientes.py}) gera as combinações possíveis da refeição com os
+alimentos da despensa e calcula as gramas de cada alimento para que o prato atinja a energia da refeição e
+respeite as \textbf{restrições do prato} (Seção~\ref{sec:restricoes}). Combinações que não conseguem
+respeitar as restrições são descartadas. A escolha das três opções continua sendo do Avaliador.
+
+\subsection{As combinações}
+
+Cada combinação tem um alimento de cada grupo da refeição. O Montador usa os 8 primeiros alimentos de cada
+grupo e os 3 primeiros de leguminosa. Combinações com o mesmo alimento em dois grupos são descartadas.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{2.8cm}XL{3.6cm}}
+\toprule
+Refeição & Grupos & Combinações (Brasil) \\
+\midrule
+Café da manhã, lanche & carboidrato $\times$ proteína $\times$ fruta & $8\times8\times8 = 512$ \\
+Almoço, jantar & proteína $\times$ carboidrato $\times$ leguminosa $\times$ legumes $\times$ fruta & $8\times8\times3\times8\times8 = 12\,288$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Restrições e ``não gosta'' da pessoa.} Antes de montar as combinações, o Montador retira da despensa
+os alimentos que a pessoa não pode ou não quer comer (vegetariano, sem lactose, alergias, ``não gosta''). Assim,
+as contas a seguir valem só para o que a pessoa pode comer. Se a retirada esvaziar um grupo inteiro (por
+exemplo, todas as proteínas do lanche são laticínios e a pessoa é vegetariana e sem lactose), o Montador
+mantém os alimentos, e o Avaliador explica o veto.
+
+\subsection{As restrições do prato}
+\label{sec:restricoes}
+
+Todo prato entregue pelo Montador cumpre, ao mesmo tempo:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{L{3.3cm}XL{3.6cm}}
+\toprule
+Restrição & Valor & Fonte \\
+\midrule
+Energia & igual à meta da refeição ($E^{*}$) & calculadora DRI \\
+Proteína mínima & pelo menos $P_{\min}$: o maior entre $0{,}8$ g/kg e 10\% da energia, na parte da refeição & DRI (RDA e AMDR) \\
+Faixas de macronutrientes & proteína de 10\% a 35\%, carboidrato de 45\% a 65\% e gordura de 20\% a 35\% da energia do prato & DRI (AMDR) \\
+Sódio & no máximo $1{,}25$ vez o limite da refeição & limite da DRI; a margem é a mesma da trava do Avaliador \\
+Frutas e legumes & pelo menos $400\,\text{g} \times f$ (a parte da refeição nos 400 g por dia) & OMS \\
+Tamanho das porções & proteína e carboidrato entre $0{,}5$ e $1{,}75$ vez a porção típica; frutas e legumes até $1{,}75$ vez & escolha do projeto \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Duas observações:
+\begin{itemize}[leftmargin=1.4em]
+  \item A \emph{meta} de proteína (15\% da energia) não é obrigatória: ela continua entrando na nota do
+        Avaliador. O obrigatório é o \emph{mínimo} da DRI, que é menor. Com a meta como piso, refeições
+        vegetarianas ficariam sem nenhuma combinação possível.
+  \item As faixas AMDR foram definidas pela DRI para a alimentação do dia, não para cada refeição. Aplicá-las a
+        cada prato é mais rigoroso que a DRI exige, e por isso o Montador pode relaxá-las
+        (Seção~\ref{sec:niveis}).
+\end{itemize}
+
+\subsection{Notação}
+
+As equações deste capítulo usam as letras abaixo. As incógnitas, isto é, os valores que o Montador calcula,
+são $f_v$, $f_p$ e $f_c$. Todas as demais são conhecidas antes da conta.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{L{1.5cm}XL{1.3cm}L{3.0cm}}
+\toprule
+Letra & Significado & Unidade & De onde vem \\
+\midrule
+\multicolumn{4}{l}{\textit{Incógnitas}} \\
+$f_p$ & quantas porções do item de proteína (frango, carne, ovo\ldots) vão no prato; $f_p = 1$ é uma porção
+        normal, $f_p = 1{,}5$ é uma porção e meia & --- & calculado pelo Montador \\
+$f_c$ & quantas porções do item de carboidrato (arroz, macarrão, mandioca\ldots) vão no prato & --- &
+        calculado pelo Montador \\
+$f_v$ & quanto as porções de frutas e legumes crescem para atingir o mínimo da OMS & --- & calculado pelo Montador \\
+\midrule
+\multicolumn{4}{l}{\textit{Metas e limites da refeição}} \\
+$E^{*}$ & energia que a refeição deve ter & kcal & calculadora DRI \\
+$P_{\min}$ & proteína mínima da refeição & g & calculadora DRI \\
+$f$ & fração do dia que a refeição representa (0,20; 0,35; 0,15; 0,30) & --- & tabela \arq{REPARTICAO} \\
+$E_{\text{dia}}$ & energia do dia inteiro & kcal & calculadora DRI \\
+$L_N$, $U_N$ & limite inferior e superior do nutriente $N$ no prato (tabela da Seção~\ref{sec:restricoes}) &
+        g ou mg & DRI, OMS \\
+\midrule
+\multicolumn{4}{l}{\textit{Dados dos alimentos do prato (já com a escala $s$ e o fator $f_v$ aplicados)}} \\
+$e_p$, $e_c$ & energia de uma porção do item de proteína e do item de carboidrato & kcal & POF (porção) e TBCA (kcal/100 g) \\
+$n_p$, $n_c$ & quantidade do nutriente $N$ (proteína, carboidrato, gordura ou sódio) numa porção do item de
+        proteína e do item de carboidrato & g ou mg & POF e TBCA \\
+$E_0$ & energia somada dos itens que não mudam (leguminosa, legumes e fruta) & kcal & POF e TBCA \\
+$N_0$ & quantidade do nutriente $N$ somada nos itens que não mudam & g ou mg & POF e TBCA \\
+\midrule
+\multicolumn{4}{l}{\textit{Quantidades auxiliares}} \\
+$s$ & escala: multiplicador aplicado a todas as porções, para ajustar o tamanho do prato à pessoa & --- & calculado pelo Montador \\
+$R$ & energia que falta depois dos itens fixos: $R = E^{*} - E_0$ & kcal & calculado \\
+$a_N$, $b_N$ & coeficientes que dão o nutriente $N$ do prato em função de $f_c$ (Seção~\ref{sec:intervalo}) & --- & calculado \\
+$[\ell, u]$ & intervalo de valores de $f_c$ em que todas as restrições valem & --- & calculado \\
+$g_i$ & gramas do alimento $i$ no prato & g & resultado \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O operador $\operatorname{clip}(x;\, a;\, b)$ prende $x$ no intervalo $[a, b]$: devolve $x$ se
+$a \le x \le b$, devolve $a$ se $x < a$ e devolve $b$ se $x > b$.
+
+\subsection{Escala da pessoa}
+
+A porção típica de cada alimento é a mediana da POF, isto é, a quantidade que uma pessoa média come. A escala
+ajusta essas porções à pessoa, com base na hipótese de que \emph{quem precisa de mais energia come
+proporcionalmente mais de tudo}. Supondo que as porções da POF correspondem ao adulto de referência de
+$2000\kcal$ por dia, a refeição desse adulto tem $f \cdot 2000\kcal$, e a da pessoa tem $E^{*}$:
+\[
+  s = \operatorname{clip}\!\left(\frac{E^{*}}{f \cdot 2000};\ 0{,}75;\ 1{,}6\right).
+\]
+Como $E^{*} = f \cdot E_{\text{dia}}$, a fração se cancela, e $s = E_{\text{dia}} / 2000$ (antes do clip): o
+mesmo valor em todas as refeições do dia. Todas as porções do prato são multiplicadas por $s$.
+
+\subsection{Frutas e legumes}
+
+Se a soma das porções (já escaladas) de frutas e legumes do prato, $G_v$, for menor que o mínimo
+$400 \cdot f$ gramas, essas porções crescem todas pelo mesmo fator:
+\[
+  f_v = \max\!\left(1;\ \frac{400 \cdot f}{G_v}\right).
+\]
+Se $f_v > 1{,}75$, o prato precisaria de porções de frutas e legumes grandes demais, e a combinação é
+descartada. Daqui em diante, as porções de frutas e legumes já estão multiplicadas por $f_v$.
+
+\subsection{A equação de base}
+
+Cada alimento contribui com ``fator $\times$ o que uma porção dele tem''. Leguminosa, legumes e fruta têm
+fator fixo (já ajustado acima). Para a energia e para qualquer nutriente $N$:
+\begin{align*}
+  \text{energia do prato:}  \quad & E = E_0 + f_p\, e_p + f_c\, e_c, \\
+  \text{nutriente $N$ do prato:} \quad & N = N_0 + f_p\, n_p + f_c\, n_c.
+\end{align*}
+
+\subsection{A energia amarra $f_p$ a $f_c$}
+
+A energia tem de ser exatamente a meta: $E = E^{*}$. Isolando $f_p$:
+\[
+  E_0 + f_p\, e_p + f_c\, e_c = E^{*}
+  \quad\Longrightarrow\quad
+  f_p = \frac{R - f_c\, e_c}{e_p}, \qquad R = E^{*} - E_0 .
+\]
+Portanto, escolhido $f_c$, o valor de $f_p$ fica determinado. Só resta \emph{uma} incógnita livre: $f_c$. Cada
+restrição vai dizer quais valores de $f_c$ são permitidos.
+
+\subsection{Cada restrição vira um intervalo de $f_c$}
+\label{sec:intervalo}
+
+\textbf{Nutrientes.} Substituindo $f_p$ na equação do nutriente $N$:
+\[
+  N = N_0 + n_p\, \frac{R - f_c\, e_c}{e_p} + f_c\, n_c
+    = \underbrace{\left(N_0 + n_p \frac{R}{e_p}\right)}_{a_N}
+    + \underbrace{\left(n_c - n_p \frac{e_c}{e_p}\right)}_{b_N} f_c .
+\]
+Com a energia na meta, cada nutriente é uma função linear de $f_c$: $N = a_N + b_N f_c$. A restrição
+$L_N \le N \le U_N$ vira um intervalo de $f_c$:
+\[
+  \text{se } b_N > 0:\quad \frac{L_N - a_N}{b_N} \le f_c \le \frac{U_N - a_N}{b_N};
+  \qquad
+  \text{se } b_N < 0:\quad \frac{U_N - a_N}{b_N} \le f_c \le \frac{L_N - a_N}{b_N}.
+\]
+(Dividir por um número negativo inverte as desigualdades. Se $b_N = 0$, o nutriente não depende de $f_c$: a
+restrição vale para todo $f_c$ ou para nenhum.)
+
+O coeficiente $b_N$ tem um significado direto: é quanto o nutriente muda quando se troca energia do item de
+proteína por energia do item de carboidrato. Para o carboidrato, $b_N > 0$ (mais arroz, mais carboidrato);
+para a proteína e, em geral, para a gordura, $b_N < 0$ (mais arroz significa menos carne).
+
+Os nutrientes e limites usados são:
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Nutriente $N$ & $L_N$ & $U_N$ \\
+\midrule
+proteína (g)    & $\max\big(P_{\min};\ 0{,}10\,E^{*}/4\big)$ & $0{,}35\,E^{*}/4$ \\
+carboidrato (g) & $0{,}45\,E^{*}/4$ & $0{,}65\,E^{*}/4$ \\
+gordura (g)     & $0{,}20\,E^{*}/9$ & $0{,}35\,E^{*}/9$ \\
+sódio (mg)      & --- & $1{,}25 \times$ limite da refeição \\
+\bottomrule
+\end{tabular}
+\end{center}
+(As divisões por 4 e por 9 convertem a fração da energia em gramas: 4 kcal/g para proteína e carboidrato e
+9 kcal/g para gordura.)
+
+\textbf{Tamanho das porções.} A restrição $0{,}5 \le f_c \le 1{,}75$ já é um intervalo. A restrição
+$0{,}5 \le f_p \le 1{,}75$, com $f_p = (R - f_c e_c)/e_p$, vira
+\[
+  \frac{R - 1{,}75\, e_p}{e_c} \le f_c \le \frac{R - 0{,}5\, e_p}{e_c}.
+\]
+
+\textbf{Intersecção.} O intervalo permitido $[\ell, u]$ é a intersecção de todos esses intervalos: $\ell$ é o
+maior dos limites inferiores e $u$ é o menor dos superiores. Se $\ell > u$, nenhum valor de $f_c$ atende a
+todas as restrições ao mesmo tempo, e a combinação é descartada.
+
+\subsection{A escolha dentro do intervalo}
+
+Dentro de $[\ell, u]$, todos os valores servem. O critério do projeto é \textbf{mudar a proteína o mínimo
+possível}, isto é, deixar $f_p$ o mais perto possível de 1 (a porção típica). O valor de $f_c$ que daria
+exatamente $f_p = 1$ é
+\[
+  f_c^{(1)} = \frac{R - e_p}{e_c}.
+\]
+Como $f_p$ diminui quando $f_c$ aumenta, o ponto do intervalo mais próximo de $f_c^{(1)}$ é o que deixa $f_p$
+mais perto de 1:
+\[
+  f_c = \operatorname{clip}\!\left(f_c^{(1)};\ \ell;\ u\right),
+  \qquad
+  f_p = \frac{R - f_c\, e_c}{e_p}.
+\]
+Se $f_c^{(1)}$ já está no intervalo, a proteína fica na porção típica e o carboidrato fecha a energia. Se não
+está, o carboidrato vai até a borda do intervalo, e a proteína se ajusta para fechar a energia.
+
+\subsection{Quando quase nada cabe: níveis de relaxamento}
+\label{sec:niveis}
+
+Para algumas pessoas e regiões, sobram poucas combinações. Com menos de 20 combinações (constante
+\arq{MIN\_COMBINACOES}), não haveria variedade para o Avaliador escolher três opções. Nesse caso, o Montador relaxa as restrições em níveis e
+registra o nível usado em \arq{nivel\_restricoes}:
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{cX}
+\toprule
+Nível & O que vale \\
+\midrule
+1 & todas as restrições da Seção~\ref{sec:restricoes} \\
+2 & todas, menos as faixas de macronutrientes (energia, proteína mínima, sódio, frutas e legumes e tamanho das porções continuam) \\
+3 & só o tamanho das porções: $f_c = \operatorname{clip}(f_c^{(1)};\ 0{,}5;\ 1{,}75)$ e $f_p$ preso entre 0,5 e 1,75; a energia pode não fechar, e o Avaliador ainda veta pelo sódio \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Para a mulher do exemplo, em 168 refeições testadas (6 regiões, 7 combinações de restrições, 4 refeições),
+149 ficaram no nível 1, 7 no nível 2 e 12 no nível 3.
+
+\subsection{Arredondamento e conferência}
+
+As gramas são arredondadas para múltiplos de 5 g:
+\[
+  g_i = 5 \cdot \operatorname{round}\!\left(\frac{s \cdot \text{porção}_i \cdot f_i}{5}\right),
+\]
+com $f_i = f_p$, $f_c$ ou $f_v$ (frutas e legumes) ou 1 (leguminosa). Em porções pequenas (café da manhã e
+lanche), o arredondamento pode tirar o prato de uma faixa. Por isso, depois de arredondar, o Montador confere
+de novo cada prato, com uma folga de 2\% (\arq{TOLERANCIA}), e descarta os que saíram.
+
+\subsection{De onde vem cada número}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{L{5.2cm}L{2.6cm}X}
+\toprule
+Elemento & Origem & Observação \\
+\midrule
+$E^{*}$, $P_{\min}$, $f$, limite de sódio & DRI & metas da refeição \\
+Faixas de proteína, carboidrato e gordura & DRI (AMDR) & definidas para o dia; aqui aplicadas a cada prato \\
+Mínimo de frutas e legumes (400 g/dia) & OMS & dividido entre as refeições pela fração $f$ \\
+Porção típica & POF & mediana do que os brasileiros comem \\
+Nutrientes por 100 g & TBCA & usados para calcular $e_p$, $e_c$, $n_p$, $n_c$, $E_0$, $N_0$ \\
+Adulto de referência ($2000\kcal$) & convenção & valor usado em rotulagem de alimentos \\
+Margem de sódio (1,25) & escolha do projeto & a mesma da trava do Avaliador \\
+Limites de $s$ (0,75 e 1,6) & escolha do projeto & mantêm o tamanho do prato realista \\
+Limites de $f_p$, $f_c$ e $f_v$ (0,5 e 1,75) & escolha do projeto & mantêm cada porção perto da típica \\
+Critério ``proteína mais perto de 1'' & escolha do projeto & muda o item de proteína o mínimo possível \\
+Mínimo de 20 combinações & escolha do projeto & garante variedade para o Avaliador \\
+Arredondamento (5 g) e folga (2\%) & escolha do projeto & praticidade \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{O que o Montador entrega}
+
+Uma tabela com uma linha por combinação que respeita as restrições. Cada linha tem os alimentos com as gramas
+e a porção típica, os totais de energia, proteína, carboidrato, gordura, fibra e sódio, o desvio da energia em
+relação à meta e as informações que o Avaliador usa (alérgenos, dietas, NOVA e Nutri-Score de cada item).
+A tabela também informa quantas combinações foram descartadas e por quê (\arq{descartadas}) e o nível de
+restrições usado (\arq{nivel\_restricoes}).
+
+A mesma conferência vale para a troca de alimento pelo mapa SOM: a função
+\arq{fora\_das\_restricoes} confere o prato depois da troca, e uma troca que tire o prato das faixas não é
+oferecida.
+
+%=====================================================================
+\section{Exemplo completo}
+
+Mulher, 30 anos, 163 cm, 62 kg, pouco ativa, região Brasil, sem restrições, método EER.
+
+\subsection{Metas e combinações do dia}
+
+Energia do dia: $2194\kcal$. Escala da pessoa: $s \approx 1{,}10$.
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Refeição & $E^{*}$ & $P_{\min}$ & Sódio máx. & Frutas e legumes mín. & Combinações & Respeitam \\
+\midrule
+Café da manhã & 439 kcal & 11,0 g & 575 mg & 80 g  & 512     & 123 \\
+Almoço        & 768 kcal & 19,2 g & 1006 mg & 140 g & 12\,288 & 3\,778 \\
+Lanche        & 329 kcal & 8,2 g  & 431 mg & 60 g  & 512     & 168 \\
+Jantar        & 658 kcal & 16,4 g & 863 mg & 120 g & 12\,288 & 1\,634 \\
+\bottomrule
+\end{tabular}
+\end{center}
+(Sódio máximo: $1{,}25 \times$ o limite da refeição. As quatro refeições ficaram no nível 1.)
+
+\subsection{Um almoço calculado passo a passo}
+
+Combinação: frango refogado, arroz polido, feijão carioca, alface e banana. Metas: $E^{*} = 768\kcal$,
+$P_{\min} = 19{,}2$ g.
+
+\textbf{Escala e frutas e legumes.} Com $s = 1{,}10$, alface e banana somam $G_v = 109{,}7$ g, abaixo do mínimo
+de $400 \times 0{,}35 = 140$ g. Então $f_v = 140/109{,}7 \approx 1{,}28$, e as porções passam a 35 g de alface e
+105 g de banana.
+
+\textbf{Dados de uma porção} (já com $s$ e $f_v$):
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+& Energia & Proteína & Carboidrato & Gordura & Sódio \\
+\midrule
+Frango, 120,7 g ($e_p$, $n_p$)  & 284,8 kcal & 28,8 g & 0,9 g  & 18,3 g & 322 mg \\
+Arroz, 109,7 g ($e_c$, $n_c$)   & 151,4 kcal & 2,6 g  & 31,9 g & 1,7 g  & 207 mg \\
+Fixos: feijão, alface, banana ($E_0$, $N_0$) & 238,9 kcal & 8,9 g & 51,1 g & 2,9 g & 293 mg \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$R = 768 - 238{,}9 = 529{,}1\kcal$.
+
+\textbf{Intervalos de $f_c$:}
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Restrição & $a_N$ & $b_N$ & Limites & Intervalo de $f_c$ \\
+\midrule
+porções de $f_c$ & & & 0,5 a 1,75 & $[0{,}50;\ 1{,}75]$ \\
+porções de $f_p$ & & & 0,5 a 1,75 & $[0{,}20;\ 2{,}55]$ \\
+proteína    & 62,5 & $-12{,}7$ & 19,2 a 67,2 g   & $[-0{,}37;\ 3{,}41]$ \\
+carboidrato & 52,8 & $31{,}5$  & 86,4 a 124,8 g  & $[1{,}07;\ 2{,}29]$ \\
+gordura     & 37,0 & $-8{,}0$  & 17,1 a 29,9 g   & $[0{,}89;\ 2{,}48]$ \\
+sódio       & 891,9 & $36{,}1$ & até 1\,006 mg   & $(-\infty;\ 3{,}17]$ \\
+\midrule
+\textbf{intersecção} & & & & $[\ell, u] = [1{,}07;\ 1{,}75]$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+O carboidrato é o que define o limite inferior: com menos de 1,07 porção de arroz, o prato ficaria abaixo de
+45\% de carboidrato. O limite superior vem do tamanho máximo da porção de arroz.
+
+\textbf{Escolha.} $f_c^{(1)} = (529{,}1 - 284{,}8)/151{,}4 \approx 1{,}61$, que está dentro de
+$[1{,}07;\ 1{,}75]$. Logo $f_c = 1{,}61$ e $f_p = 1$: o frango fica na porção típica.
+
+\textbf{Resultado} (arredondado para múltiplos de 5 g): frango 120 g, arroz 175 g, feijão 155 g, alface 35 g,
+banana 105 g. Totais: $765\kcal$ (99,6\% da meta), 41,9 g de proteína (22\% da energia), 103,1 g de
+carboidrato (54\%), 23,9 g de gordura (28\%), 16,0 g de fibra e 947 mg de sódio, dentro do limite de 1\,006 mg.
+
+\textbf{Uma combinação descartada.} Trocando o frango refogado por frango sem pele grelhado, o sódio fica acima
+do limite para qualquer valor de $f_c$ permitido (o intervalo do sódio começa acima de 1,75). O Montador
+descarta essa combinação, e ela nem chega ao Avaliador.
+
+
+%=====================================================================
+\section{O Cronograma e a troca de alimento}
+
+A classe \arq{Cronograma} (\arq{agents/cronograma.py}) liga o Planejador ao Avaliador e ao cadastro de
+usuários. Para o Planejador, os pontos principais são:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{7.4cm}X}
+\toprule
+Uso & O que faz \\
+\midrule
+\arq{Cronograma(dados, regiao=...)} & pede as metas à calculadora e carrega a despensa da região \\
+\arq{c.metas} & as metas do dia e de cada refeição \\
+\arq{c.montador.combinacoes(refeicao, metas, vetar\_item)} & as combinações da refeição que respeitam as restrições, só com os alimentos que a pessoa pode comer \\
+\arq{Cronograma.do\_usuario(id)} & o mesmo, com o perfil e a região vindos do cadastro \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+As combinações de cada refeição são calculadas uma vez e guardadas.
+
+\textbf{Troca de alimento.} A pessoa pode trocar um alimento de um prato. O mapa auto-organizável (SOM),
+treinado com os nutrientes da TBCA sem receitas, sugere alimentos de perfil nutricional parecido. O novo
+alimento recebe a mesma energia do antigo:
+\[
+  g_{\text{novo}} = \operatorname{clip}\!\left(\frac{e_{\text{antigo}}}{e_{\text{novo}}/100},\
+  0{,}5\,g_{\text{antigo}},\ 1{,}75\,g_{\text{antigo}}\right),
+\]
+arredondado para múltiplos de 5 g, em que $e_{\text{antigo}}$ é a energia do item antigo no prato e
+$e_{\text{novo}}$ é a energia por 100 g do novo alimento. O Montador recalcula os totais do prato com a
+função \arq{montar\_linha} e confere as restrições do prato com \arq{fora\_das\_restricoes}: uma troca que
+tire o prato de alguma faixa não é oferecida.
+
+%=====================================================================
+\section{Infraestrutura: APIs, Mockoon e planos B}
+
+O Planejador conversa com dois serviços por HTTP. No desenvolvimento, eles são simulados pelo
+\textbf{Mockoon}. Se um serviço não responder, o cliente usa um plano B local, e o app continua
+funcionando.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{L{2.6cm}cL{3.0cm}L{2.8cm}X}
+\toprule
+Serviço & Porta & Mock & Variável & Plano B \\
+\midrule
+Calculadora DRI & 3001 & \arq{mocks/dri.json} & \arq{DRI\_API\_URL} & calcula localmente \\
+Base de conhecimento (TBCA e despensa) & 3002 & \arq{mocks/tbca.json} & \arq{KB\_API\_URL} & lê os arquivos de \arq{kb/} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Os clientes esperam no máximo 5 segundos (ajustável por \arq{DRI\_TIMEOUT} e \arq{KB\_TIMEOUT}). A única
+exceção ao plano B é a recusa da calculadora (erro 422, por exemplo para gestantes): nesse caso o cliente
+não calcula por conta própria e repassa a recusa, para o app encaminhar a pessoa.
+
+A calculadora também existe como API de verdade (\arq{python -m servicos.api\_dri}), com o mesmo contrato do
+mock. As respostas do mock são fixas (uma mulher e um homem de exemplo) e servem para testar o fluxo, não
+para uma pessoa real.
+
+%=====================================================================
+\section{Como usar}
+
+\textbf{Só as metas:}
+\begin{lstlisting}[language=Python]
+from agents.calculadora_dri import calcular_dri
+
+metas = calcular_dri(sexo="F", idade=30, altura_cm=163, peso_kg=62,
+                     atividade="pouco_ativo", metodo="eer2023")
+metas["refeicoes"]["almoco"]      # energia, proteína, fibra, sódio... do almoço
+\end{lstlisting}
+
+\textbf{Metas e combinações:}
+\begin{lstlisting}[language=Python]
+from agents.calculadora_dri import calcular_dri
+from agents.montador_ingredientes import MontadorIngredientes
+
+metas = calcular_dri(sexo="F", idade=30, altura_cm=163, peso_kg=62,
+                     atividade="pouco_ativo")
+montador = MontadorIngredientes(regiao="Nordeste")
+combinacoes = montador.combinacoes("almoco", metas["refeicoes"]["almoco"])
+print(len(combinacoes), montador.log)
+print(combinacoes.iloc[0].itens)  # alimentos e gramas da primeira combinação
+print(combinacoes.attrs["descartadas"], combinacoes.attrs["nivel_restricoes"])
+
+# só com o que a pessoa pode comer (restrições e "não gosta" do Avaliador)
+from agents.avaliador_ingredientes import AvaliadorIngredientes
+av = AvaliadorIngredientes(restricoes=["vegetariano"], nao_gosta=["tomate"])
+veg = montador.combinacoes("almoco", metas["refeicoes"]["almoco"], vetar_item=av._veto_item)
+\end{lstlisting}
+
+\textbf{No terminal:}
+\begin{lstlisting}
+# opcional: os mocks (sem eles, cada cliente usa o plano B)
+npx @mockoon/cli start --data mocks/dri.json mocks/tbca.json mocks/usuarios.json
+python -m servicos.api_dri          # a calculadora de verdade, na porta 3001
+python -m pytest -q                 # testes
+\end{lstlisting}
+
+Para refazer a despensa (só é preciso se mudar alguma regra ou a POF):
+\begin{lstlisting}
+python scripts/preparar_despensa.py CAMINHO/consumo_alimentar_tabela.csv.gz
+\end{lstlisting}
+
+%=====================================================================
+\section{Limitações conhecidas e próximos passos}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Sódio nos perfis com muita energia.} O limite de sódio da refeição é fixo, mas as porções
+        crescem com a energia, e muitos alimentos da TBCA já vêm preparados com sal. Para perfis com muita
+        energia (acima de cerca de 4\,000 kcal/dia), quase nenhuma combinação fecha a energia sem passar do
+        sódio; o Montador chega ao nível 3, e o Avaliador veta pelo sódio. Isso já acontecia antes das
+        restrições do prato. O método de Anjos reduz o problema, porque dá porções menores. \emph{Sugestão:}
+        preferir as versões ``sem sal'' da TBCA na despensa.
+  \item \textbf{Faixas do dia aplicadas a cada refeição.} As faixas AMDR valem para a alimentação do dia. Exigir
+        que cada prato as cumpra é mais rigoroso que a DRI, e descarta pratos que seriam aceitáveis dentro de um
+        dia equilibrado. \emph{Sugestão:} aplicar as faixas ao dia inteiro, considerando as quatro refeições
+        juntas.
+  \item \textbf{Grupo inteiro proibido.} Quando as restrições da pessoa retiram todos os alimentos de um grupo
+        (por exemplo, as proteínas do lanche no Sul para quem é vegetariano e sem lactose), não há prato
+        possível. \emph{Sugestão:} ampliar a despensa desses grupos com alternativas (bebidas vegetais, tofu).
+  \item \textbf{Alimentos pouco comidos pesam como os muito comidos.} Todos os alimentos da despensa entram no
+        mesmo número de combinações, seja qual for a frequência na POF. No grupo de leguminosa, por exemplo, a
+        terceira opção costuma ser um item raro (fava no almoço do Brasil, com 187 registros, contra 47\,956 do
+        feijão carioca; lentilha no Sul e no Sudeste). \emph{Sugestão:} guardar a frequência da POF junto
+        com cada combinação, para o Avaliador poder usá-la.
+  \item \textbf{Despensa fixa no tempo.} A despensa reflete a POF 2017--2018. Para atualizar, é preciso rodar
+        de novo o script com uma POF mais recente.
+  \item \textbf{Troca pelo SOM.} As sugestões do mapa nem sempre são intuitivas: para o frango, ele sugeriu
+        vitela e ossobuco, alimentos pouco comuns no almoço.
+  \item \textbf{Escopo.} O Planejador vale para adultos saudáveis. Doenças, gestação e menores de idade ficam
+        fora, e o encaminhamento a um profissional é feito pela calculadora e pelo Guardião.
+\end{enumerate}
+
+\end{document}

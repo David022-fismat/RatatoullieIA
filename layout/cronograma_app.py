@@ -30,6 +30,8 @@ st.set_page_config(page_title="RatatouilleIA · Cronograma", page_icon="🗓️"
 REGIOES = ["Brasil", "Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"]
 ATIVIDADES = {"inativo": "Inativo (quase sem exercício)", "pouco_ativo": "Pouco ativo",
               "ativo": "Ativo", "muito_ativo": "Muito ativo"}
+METODOS_ENERGIA = {"eer2023": "DRI (padrão americano, EER 2023)",
+                   "anjos": "Ajustado para brasileiros (Anjos + FAO)"}
 ROTULO_RESTRICAO = {"vegetariano": "Vegetariano", "sem_lactose": "Sem lactose", "alergia_ovo": "Alergia a ovo",
                     "celiaco": "Celíaco (sem glúten)", "sem_carne_vermelha": "Sem carne vermelha"}
 GRUPO_DO_ROTULO = {v: k for k, v in ROTULO_GRUPO.items()}
@@ -77,12 +79,16 @@ def formulario_perfil(prefixo):
     peso = c4.number_input("Peso (kg)", 35.0, 250.0, 65.0, step=0.5, key=f"{prefixo}_peso")
     atividade = st.selectbox("Atividade física", list(ATIVIDADES), index=1, key=f"{prefixo}_ativ",
                              format_func=ATIVIDADES.get)
+    metodo = st.selectbox("Cálculo das calorias", list(METODOS_ENERGIA), key=f"{prefixo}_metodo",
+                          format_func=METODOS_ENERGIA.get,
+                          help="A equação de Anjos foi feita com adultos brasileiros e costuma dar menos calorias "
+                               "que a da DRI, feita com americanos e canadenses.")
     regiao = st.selectbox("Região", REGIOES, key=f"{prefixo}_regiao")
     restricoes = st.multiselect("Restrições", list(RESTRICAO), key=f"{prefixo}_restr",
                                 format_func=lambda r: ROTULO_RESTRICAO.get(r, r))
     nao_gosta = st.text_input("Não gosta de (separe por vírgula)", key=f"{prefixo}_nao")
     dados = {"sexo": sexo, "idade": int(idade), "altura_cm": float(altura), "peso_kg": float(peso),
-             "atividade": atividade}
+             "atividade": atividade, "metodo": metodo}
     return nome, dados, regiao, restricoes, [x.strip() for x in nao_gosta.split(",") if x.strip()]
 
 
@@ -146,6 +152,11 @@ for aviso in dia.get("avisos", []):
 d = cron.metas["dia"]
 m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("Energia do dia", f"{d['energia_kcal']} kcal")
+por_metodo = d.get("energia_por_metodo")
+if por_metodo:
+    st.caption(f"Pela DRI: {por_metodo['eer2023']} kcal · ajustado para brasileiros (Anjos): "
+               f"{por_metodo['anjos']} kcal" + (f" (TMB {d['tmb_kcal']} kcal × NAF {d['naf']:.2f})".replace(".", ",")
+                                                 if "tmb_kcal" in d else ""))
 m2.metric("Proteína (mínimo)", f"{d['proteina_g']['meta']:.0f} g")
 m3.metric("Carboidrato", f"{d['carboidrato_g']['meta']:.0f} g")
 m4.metric("Fibra", f"{d['fibra_g']:.0f} g")

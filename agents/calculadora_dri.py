@@ -4,9 +4,16 @@ Calculadora DRI: metas de energia e macronutrientes do dia e de cada refeição,
 É a mesma base da calculadora do USDA (https://www.nal.usda.gov/human-nutrition-and-food-safety/dri-calculator):
 as Dietary Reference Intakes das National Academies.
 
-  * Energia: equações de gasto energético total (EER) de 2023, uma por sexo e nível de atividade
-    (National Academies, "Dietary Reference Intakes for Energy", 2023, Tabela S-1). Idade em anos,
-    altura em cm, peso em kg, resultado em kcal/dia.
+  * Energia, dois métodos (parâmetro `metodo`):
+      - "eer2023" (padrão): equações de gasto energético total (EER) de 2023, uma por sexo e nível de
+        atividade (National Academies, "Dietary Reference Intakes for Energy", 2023, Tabela S-1).
+      - "anjos": método fatorial ajustado para brasileiros. Gasto do dia = TMB x NAF, com a TMB
+        (taxa metabólica basal, o gasto em repouso) pela equação de Anjos, Wahrlich e Vasconcellos (2013),
+        feita com adultos de Niterói, e o NAF (nível de atividade física) escolhido dentro das faixas
+        do relatório FAO/OMS/UNU de 2004. As equações internacionais tendem a superestimar a TMB de
+        brasileiros; esta dá valores menores.
+    Idade em anos, altura em cm, peso em kg, resultado em kcal/dia. Os dois valores saem em
+    dia["energia_por_metodo"], para comparar.
   * Proteína: RDA de 0,8 g/kg/dia; faixa aceitável (AMDR) de 10% a 35% da energia.
   * Carboidrato: RDA de 130 g/dia; AMDR de 45% a 65% da energia.
   * Gordura: AMDR de 20% a 35% da energia.
@@ -23,6 +30,7 @@ Fora do escopo (devolve ForaDoEscopo, e o app deve encaminhar para um profission
 Uso:
     from agents.calculadora_dri import calcular_dri
     calcular_dri(sexo="F", idade=30, altura_cm=165, peso_kg=62, atividade="pouco_ativo")
+    calcular_dri(sexo="F", idade=30, altura_cm=165, peso_kg=62, atividade="pouco_ativo", metodo="anjos")
 """
 from __future__ import annotations
 
@@ -39,6 +47,18 @@ EER_2023 = {
 }
 ATIVIDADES = ("inativo", "pouco_ativo", "ativo", "muito_ativo")
 
+# TMB de Anjos et al. (2013), em kcal/dia: (constante, peso_kg, altura_cm, idade).
+# ATENÇÃO: o artigo original rotulou estes coeficientes como kJ/dia; a errata (Public Health Nutr 16(8):1526)
+# corrigiu: estes são os valores em kcal/dia.
+TMB_ANJOS = {
+    "M": (-450.5, 9.99, 7.14, -2.79),
+    "F": (-814.3, 8.95, 8.87, -0.70),
+}
+# NAF (quantas vezes a TMB a pessoa gasta no dia). Escolha nossa dentro das faixas do relatório
+# FAO/OMS/UNU de 2004: sedentário 1,40-1,69; ativo 1,70-1,99; vigoroso 2,00-2,40.
+NAF = {"inativo": 1.40, "pouco_ativo": 1.55, "ativo": 1.75, "muito_ativo": 2.00}
+METODOS = ("eer2023", "anjos")
+
 # como a energia do dia se divide entre as refeições do cronograma (soma 1)
 REPARTICAO = {"cafe_da_manha": 0.20, "almoco": 0.35, "lanche": 0.15, "jantar": 0.30}
 
@@ -52,10 +72,27 @@ REFERENCIAS = [
     "National Academies (2019). DRI for Sodium and Potassium — CDRR de sódio.",
     "Institute of Medicine (2005). DRI for Water, Potassium, Sodium, Chloride, and Sulfate — AI de água.",
 ]
+REFERENCIAS_ANJOS = [
+    "Anjos LA, Wahrlich V, Vasconcellos MTL (2014). BMR in a Brazilian adult probability sample: the "
+    "Nutrition, Physical Activity and Health Survey. Public Health Nutr 17:853-60 (errata: 16(8):1526) — TMB.",
+    "FAO/WHO/UNU (2004). Human energy requirements — método fatorial e faixas de NAF.",
+]
 
 
 class ForaDoEscopo(ValueError):
     """Perfil para o qual a calculadora não dá metas (menor de 19 anos, gestante, lactante)."""
+
+
+def eer_2023(sexo, idade, altura_cm, peso_kg, atividade):
+    """Gasto energético do dia (kcal) pela equação EER de 2023."""
+    a, b_idade, c_altura, d_peso = EER_2023[(sexo, atividade)]
+    return a + b_idade * idade + c_altura * altura_cm + d_peso * peso_kg
+
+
+def tmb_anjos(sexo, idade, altura_cm, peso_kg):
+    """Taxa metabólica basal (kcal/dia, gasto em repouso) pela equação de Anjos et al. para brasileiros."""
+    a, b_peso, c_altura, d_idade = TMB_ANJOS[sexo]
+    return a + b_peso * peso_kg + c_altura * altura_cm + d_idade * idade
 
 
 def _validar(sexo, idade, altura_cm, peso_kg, atividade, gestante, amamentando):
@@ -84,17 +121,25 @@ def classificar_imc(imc):
 
 
 def calcular_dri(sexo: str, idade: float, altura_cm: float, peso_kg: float, atividade: str,
-                 gestante: bool = False, amamentando: bool = False, reparticao: dict | None = None) -> dict:
-    """Metas do dia e por refeição. Levanta ForaDoEscopo ou ValueError se o perfil não serve."""
+                 gestante: bool = False, amamentando: bool = False, reparticao: dict | None = None,
+                 metodo: str = "eer2023") -> dict:
+    """Metas do dia e por refeição. Levanta ForaDoEscopo ou ValueError se o perfil não serve.
+    metodo: "eer2023" (DRI, padrão) ou "anjos" (TMB de Anjos x NAF, ajustado para brasileiros)."""
     sexo = str(sexo).upper()[:1]
+    metodo = metodo or "eer2023"
+    if metodo not in METODOS:
+        raise ValueError(f"metodo deve ser um de: {', '.join(METODOS)}")
     _validar(sexo, idade, altura_cm, peso_kg, atividade, gestante, amamentando)
-    a, b_idade, c_altura, d_peso = EER_2023[(sexo, atividade)]
-    kcal = a + b_idade * idade + c_altura * altura_cm + d_peso * peso_kg
+    kcal_eer = eer_2023(sexo, idade, altura_cm, peso_kg, atividade)
+    tmb = tmb_anjos(sexo, idade, altura_cm, peso_kg)
+    kcal_anjos = tmb * NAF[atividade]
+    kcal = kcal_anjos if metodo == "anjos" else kcal_eer
     imc = peso_kg / (altura_cm / 100) ** 2
 
     proteina_rda = 0.8 * peso_kg
     dia = {
         "energia_kcal": round(kcal),
+        "energia_por_metodo": {"eer2023": round(kcal_eer), "anjos": round(kcal_anjos)},
         "proteina_g": {"rda": round(proteina_rda, 1),
                        "min": round(max(proteina_rda, 0.10 * kcal / 4), 1), "max": round(0.35 * kcal / 4, 1),
                        "meta": round(max(proteina_rda, ALVO_PROTEINA * kcal / 4), 1)},
@@ -116,6 +161,7 @@ def calcular_dri(sexo: str, idade: float, altura_cm: float, peso_kg: float, ativ
             "fracao": fracao,
             "energia_kcal": round(fracao * kcal),
             "proteina_g": round(fracao * dia["proteina_g"]["meta"], 1),
+            "proteina_g_min": round(fracao * dia["proteina_g"]["min"], 1),
             "carboidrato_g": round(fracao * dia["carboidrato_g"]["meta"], 1),
             "gordura_g": round(fracao * dia["gordura_g"]["meta"], 1),
             "gordura_g_max": round(fracao * dia["gordura_g"]["max"], 1),
@@ -128,14 +174,23 @@ def calcular_dri(sexo: str, idade: float, altura_cm: float, peso_kg: float, ativ
     if classe in ("baixo peso", "obesidade"):
         avisos.append(f"IMC na faixa de {classe}: as equações estimam a energia para manter o peso atual. "
                       "Para ganhar ou perder peso, procure um nutricionista.")
+    if metodo == "anjos":
+        dia["tmb_kcal"] = round(tmb)
+        dia["naf"] = NAF[atividade]
+        fonte = "calculadora DRI (energia: TMB de Anjos x NAF, ajustada para brasileiros)"
+        referencias = REFERENCIAS_ANJOS + REFERENCIAS
+    else:
+        fonte = "calculadora DRI (equações EER 2023)"
+        referencias = REFERENCIAS
     return {
-        "fonte": "calculadora DRI (equações EER 2023)",
+        "fonte": fonte,
+        "metodo": metodo,
         "entrada": {"sexo": sexo, "idade": idade, "altura_cm": altura_cm, "peso_kg": peso_kg,
-                    "atividade": atividade},
+                    "atividade": atividade, "metodo": metodo},
         "imc": round(imc, 1),
         "classificacao_imc": classe,
         "dia": dia,
         "refeicoes": refeicoes,
         "avisos": avisos,
-        "referencias": REFERENCIAS,
+        "referencias": referencias,
     }

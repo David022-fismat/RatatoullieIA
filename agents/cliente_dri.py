@@ -30,7 +30,8 @@ def _url():
 
 
 def obter_metas(dados: dict, cenario: str | None = None, usar_api: bool = True) -> dict:
-    """dados: sexo, idade, altura_cm, peso_kg, atividade (e opcionalmente gestante, amamentando).
+    """dados: sexo, idade, altura_cm, peso_kg, atividade (e opcionalmente gestante, amamentando e
+    metodo: "eer2023" ou "anjos").
     cenario: só para testes com o Mockoon (vai no cabeçalho X-Cenario: 'erro', 'lento').
     usar_api=False: calcula direto, sem HTTP."""
     if usar_api:
@@ -64,6 +65,7 @@ def _local(dados):
     try:
         return calcular_dri(dados["sexo"], float(dados["idade"]), float(dados["altura_cm"]),
                             float(dados["peso_kg"]), dados["atividade"],
-                            gestante=bool(dados.get("gestante")), amamentando=bool(dados.get("amamentando")))
+                            gestante=bool(dados.get("gestante")), amamentando=bool(dados.get("amamentando")),
+                            metodo=dados.get("metodo") or "eer2023")
     except ForaDoEscopo as e:
         raise PerfilRecusado(str(e)) from e

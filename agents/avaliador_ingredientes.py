@@ -30,12 +30,11 @@ import re
 import numpy as np
 import pandas as pd
 
-from .montador_ingredientes import GRUPOS_REFEICAO, SUBTIPOS, sem_acento
+from .montador_ingredientes import GRUPOS_REFEICAO, SODIO_VETO, SUBTIPOS, sem_acento
 from .substituidor import RESTRICAO
 
 PESOS_BEM_ESTAR = {"energia": 0.20, "proteina": 0.20, "fibra": 0.20, "sodio": 0.15, "gordura": 0.10, "qualidade": 0.15}
 NUTRISCORE = {"A": 1.0, "B": 0.75, "C": 0.5, "D": 0.25, "E": 0.0}
-SODIO_VETO = 1.25           # × o limite de sódio da refeição
 DESCONTO_FRITURA = 0.2      # por item frito, na nota de qualidade
 
 

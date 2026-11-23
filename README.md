@@ -124,12 +124,12 @@ Avaliador aprende com isso.
 
 | Arquivo | O que faz |
 |---|---|
-| agents/calculadora_dri.py | metas do dia e de cada refeição para adultos: energia pelas equações EER de 2023 (as da calculadora DRI do USDA), proteína, carboidrato, gordura, fibra, sódio e água pelas DRI. Menores de 19 anos, gestantes e lactantes são encaminhados a um profissional |
+| agents/calculadora_dri.py | metas do dia e de cada refeição para adultos: energia pelas equações EER de 2023 (as da calculadora DRI do USDA) ou, com `metodo="anjos"`, pela TMB de Anjos (equação feita com adultos brasileiros) × NAF da FAO (ver `docs/energia_anjos.pdf`), proteína, carboidrato, gordura, fibra, sódio e água pelas DRI. Menores de 19 anos, gestantes e lactantes são encaminhados a um profissional |
 | servicos/api_dri.py | a calculadora como API HTTP (`POST /dri`, `GET /saude`), só com a biblioteca padrão |
 | mocks/dri.json | o **Mockoon** imitando essa API, com cenários de teste (gerado por `scripts/gerar_mocks.py`, junto com os outros mocks) |
 | agents/cliente_dri.py | como o Montador pede as metas: chama a API em `DRI_API_URL`; se ela cair, calcula localmente |
 | kb/cronograma/despensa.csv | os alimentos que se combinam, por região, refeição e grupo: os mais comidos na POF 2017–2018, com a porção típica, e os nutrientes da TBCA sem receitas (gerado por `scripts/preparar_despensa.py`) |
-| agents/montador_ingredientes.py | todas as combinações da refeição, com as gramas ajustadas à energia e à proteína da meta |
+| agents/montador_ingredientes.py | as combinações da refeição com as gramas ajustadas para que cada prato tenha a energia da meta e respeite as restrições do prato: proteína mínima da DRI, proteína, carboidrato e gordura nas faixas AMDR, sódio até 1,25 × o limite e o mínimo de frutas e legumes da OMS (400 g/dia). Descarta o que não cabe e relaxa em níveis se sobrar pouco. Notação e dedução das equações em `docs/planejador.pdf` |
 | agents/avaliador_ingredientes.py | trava (restrições, não gosta, sódio), nota de bem-estar e bandit (LinUCB) que escolhe as 3 opções e aprende com a escolha. O método está explicado em `docs/avaliador_bandit_explicado.pdf` |
 | agents/cliente_kb.py | busca na base de conhecimento (TBCA sem receitas e despensa) pela API em `KB_API_URL`; se ela cair, lê os arquivos de `kb/` |
 | agents/cliente_usuarios.py | cadastra o usuário (devolve o ID), guarda perfil e estado do bandit e registra as escolhas, pela API em `USUARIOS_API_URL`; se ela cair, usa `usuarios_local.json` |
@@ -187,6 +187,8 @@ depende da calculadora, da base ou do banco de usuários de verdade estarem no a
 | pedido | resposta do mock |
 |---|---|
 | `GET /saude` | 200 `{"status": "ok"}` |
+| `POST /dri` com `"metodo": "anjos"` e `"sexo": "F"` | 200, a mesma mulher de exemplo, com as calorias de Anjos (1806 kcal) |
+| `POST /dri` com `"metodo": "anjos"` e outro sexo | 200, o mesmo homem de exemplo, com as calorias de Anjos (2295 kcal) |
 | `POST /dri` com `"sexo": "F"` | 200, metas de uma mulher de exemplo (30 anos, 163 cm, 62 kg, pouco ativa) |
 | `POST /dri` com outro sexo | 200, metas de um homem de exemplo (35 anos, 175 cm, 78 kg, pouco ativo) |
 | `POST /dri` com idade até 18, `gestante` ou `amamentando` | 422, encaminhamento a um profissional |
@@ -198,9 +200,13 @@ As metas desse mock são **fixas**: servem para testar o fluxo, não para a pess
 pela calculadora de verdade, então o formato é o mesmo da API. Corpo do `POST /dri`:
 
     {"sexo": "F", "idade": 30, "altura_cm": 163, "peso_kg": 62, "atividade": "pouco_ativo",
-     "gestante": false, "amamentando": false}
+     "gestante": false, "amamentando": false, "metodo": "eer2023"}
 
 `atividade`: `inativo`, `pouco_ativo`, `ativo` ou `muito_ativo`.
+`metodo` (opcional): `eer2023` (padrão, equações da DRI) ou `anjos` (calorias = TMB de Anjos × NAF, ajustadas
+para adultos brasileiros). Só muda a energia do dia; proteína, carboidrato, gordura, fibra e sódio continuam
+saindo das regras da DRI. A resposta traz as duas energias em `dia.energia_por_metodo`. Explicação completa em
+`docs/energia_anjos.pdf`.
 
 **Base de conhecimento (3002)** e **usuários (3003)** usam rotas CRUD do Mockoon sobre listas em memória:
 

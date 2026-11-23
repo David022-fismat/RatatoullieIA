@@ -1,0 +1,423 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tcolorbox}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{fundo}{RGB}{246,246,243}
+\definecolor{destaque}{RGB}{40,90,140}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{fundo},frame=single,rulecolor=\color{gray!40},
+        breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,
+        literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ã}{{\~a}}1 {õ}{{\~o}}1
+                 {ç}{{\c{c}}}1 {ê}{{\^e}}1 {â}{{\^a}}1 {ô}{{\^o}}1 {×}{{$\times$}}1 {·}{{$\cdot$}}1}
+\newtcolorbox{caixa}[1][]{colback=fundo,colframe=destaque,boxrule=0.6pt,arc=2pt,#1}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\renewcommand{\contentsname}{Sumário}
+\renewcommand{\refname}{Referências}
+\renewcommand{\tablename}{Tabela}
+\newcommand{\kcal}{\,\text{kcal}}
+
+\title{\textbf{RatatouilleIA}\\[0.3em]\large Calorias ajustadas para brasileiros:\\
+a equação de Anjos na calculadora DRI (caminho A)}
+\author{Documentação técnica do cronograma por ingredientes}
+\date{Novembro de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{caixa}[title=Resumo]
+A calculadora DRI ganhou um segundo método para estimar as calorias do dia. Além das equações americanas
+(EER 2023, padrão), ela pode usar o \textbf{método fatorial}: a taxa metabólica basal (TMB) é estimada pela
+equação de Anjos, Wahrlich e Vasconcellos, desenvolvida com adultos brasileiros, e multiplicada por um nível
+de atividade física (NAF) escolhido dentro das faixas da FAO.
+\[
+  \text{calorias do dia} \;=\; \text{TMB}_{\text{Anjos}} \times \text{NAF}.
+\]
+\textbf{Somente a energia do dia muda.} Proteína, carboidrato, gordura, fibra, sódio e a divisão entre as
+refeições continuam calculados pelas regras da DRI, a partir dessa energia. O Montador e o Avaliador não
+foram alterados.
+\end{caixa}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Por que mudar a conta das calorias}
+
+As equações de energia da DRI foram construídas com medições de pessoas dos Estados Unidos e do Canadá.
+Estudos feitos no Brasil indicam, de forma consistente, que as equações internacionais
+\textbf{superestimam} o gasto energético de adultos brasileiros:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item em Niterói (RJ), com amostra sorteada da população, as equações de Schofield superestimaram a TMB em
+        cerca de 20\%, e as de Henry e Rees em 13\% (homens) e 16\% (mulheres) \cite{anjos2014};
+  \item em mulheres de Porto Alegre (RS), a TMB estimada foi de 7\% a 17\% maior que a medida \cite{wahrlich2001};
+  \item em brasileiros morando nos Estados Unidos, a superestimação pela Schofield ficou entre 8,5\% e 17,6\%
+        \cite{wahrlich2006}.
+\end{itemize}
+
+Se o gasto é superestimado, o app recomenda mais calorias do que a pessoa precisa e, por consequência,
+porções maiores. A equação de Anjos foi desenvolvida justamente para corrigir esse problema em adultos
+brasileiros.
+
+%=====================================================================
+\section{Conceitos}
+
+\begin{description}[leftmargin=1.4em,style=nextline]
+  \item[Taxa metabólica basal (TMB)] Energia que o corpo gasta em repouso completo, em jejum, deitado e
+        acordado: respiração, circulação, temperatura. É a maior parcela do gasto diário, mas
+        \emph{não} inclui nenhuma atividade.
+  \item[Nível de atividade física (NAF)] Quantas vezes a TMB a pessoa gasta ao longo do dia. Uma pessoa com
+        NAF $1{,}55$ gasta no dia $1{,}55$ vez o que gastaria em repouso.
+  \item[Método fatorial] Forma de estimar o gasto do dia multiplicando a TMB pelo NAF. É o método do
+        relatório da FAO de 2004 e o mesmo usado pelo grupo do Anjos na pesquisa PNAFS \cite{anjos2008}.
+  \item[FAO] Organização das Nações Unidas para a Alimentação e a Agricultura. Em 2004, junto com a OMS e a
+        UNU, publicou o relatório \emph{Human energy requirements} \cite{fao2004}, referência internacional
+        para o método fatorial. Dele usamos apenas as faixas de NAF.
+  \item[EER] \emph{Estimated Energy Requirement}: as equações de energia da DRI 2023 \cite{nasem2023}. Elas
+        calculam o gasto do dia inteiro de uma só vez, sem uma etapa de TMB.
+\end{description}
+
+A diferença central entre os dois métodos é esta: a EER calcula o gasto do dia diretamente, enquanto a
+equação de Anjos calcula só o gasto em repouso. Por isso a equação de Anjos precisa ser multiplicada pelo
+NAF antes de substituir a EER.
+
+%=====================================================================
+\section{As equações}
+
+\subsection{TMB de Anjos}
+
+Com peso $P$ em kg, altura $A$ em cm e idade $I$ em anos, a TMB em kcal/dia é \cite{anjos2014,anjos2013err}:
+\begin{align*}
+  \text{Homens:}   &\quad \text{TMB} = 9{,}99\,P + 7{,}14\,A - 2{,}79\,I - 450{,}5 \\
+  \text{Mulheres:} &\quad \text{TMB} = 8{,}95\,P + 8{,}87\,A - 0{,}70\,I - 814{,}3
+\end{align*}
+Ajuste: $R^2 = 0{,}87$ nos homens e $0{,}83$ nas mulheres. Erro-padrão da estimativa: $290{,}0$ kJ/dia
+($\approx 69\kcal$) nos homens e $254{,}5$ kJ/dia ($\approx 61\kcal$) nas mulheres.
+
+\begin{caixa}[title=Atenção à unidade]
+No artigo original esses coeficientes aparecem rotulados como kJ/dia. A errata publicada pela revista
+\cite{anjos2013err} corrigiu: \textbf{esses são os valores em kcal/dia}. Quem copiar a equação direto do
+artigo deve usar os coeficientes acima, em kcal.
+\end{caixa}
+
+\subsection{NAF por nível de atividade}
+
+O relatório da FAO \cite{fao2004} define faixas de NAF por estilo de vida: sedentário de $1{,}40$ a $1{,}69$,
+ativo de $1{,}70$ a $1{,}99$ e vigoroso de $2{,}00$ a $2{,}40$. Como o app tem quatro níveis de atividade, foi
+necessário escolher um valor para cada um. \textbf{Essa tabela é uma decisão do grupo}, tomada dentro das
+faixas oficiais:
+
+\begin{center}
+\begin{tabular}{llc}
+\toprule
+Nível no app & Faixa da FAO & NAF adotado \\
+\midrule
+\texttt{inativo}      & sedentário (1,40--1,69) & 1,40 \\
+\texttt{pouco\_ativo} & sedentário (1,40--1,69) & 1,55 \\
+\texttt{ativo}        & ativo (1,70--1,99)      & 1,75 \\
+\texttt{muito\_ativo} & vigoroso (2,00--2,40)   & 2,00 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Energia do dia}
+\[
+  E = \text{TMB}_{\text{Anjos}} \times \text{NAF}.
+\]
+
+%=====================================================================
+\section{O que muda e o que continua da DRI}
+
+A DRI é um conjunto de recomendações, e a equação de Anjos substitui apenas uma delas: a da energia. As
+demais metas continuam com as regras da DRI. Como várias delas são proporcionais à energia, os
+\emph{valores} mudam, mas as \emph{regras} são as mesmas.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.2cm}}
+\toprule
+Meta & Regra & Com o caminho A \\
+\midrule
+Energia do dia ($E$)  & EER 2023                                        & \textbf{substituída} por TMB $\times$ NAF \\
+Proteína              & maior entre $0{,}8$ g/kg e $15\%$ de $E$        & regra da DRI \\
+Carboidrato           & maior entre $130$ g e $55\%$ de $E$             & regra da DRI \\
+Gordura               & $30\%$ de $E$ (máximo $35\%$)                   & regra da DRI \\
+Fibra                 & $14$ g a cada $1000\kcal$                       & regra da DRI \\
+Sódio                 & no máximo $2300$ mg                             & regra da DRI \\
+Água                  & $3{,}7$ L (homens), $2{,}7$ L (mulheres)        & regra da DRI \\
+Divisão por refeição  & café 20\%, almoço 35\%, lanche 15\%, jantar 30\% & igual \\
+Fora do escopo        & menores de 19 anos, gestantes e lactantes       & igual \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+O fluxo completo fica:
+\[
+  \underbrace{\text{Anjos} \times \text{NAF}}_{\text{calorias do dia}}
+  \;\longrightarrow\; \underbrace{\text{regras da DRI}}_{\text{metas por refeição}}
+  \;\longrightarrow\; \underbrace{\text{Montador}}_{\text{gramas de cada insumo}}
+  \;\longrightarrow\; \underbrace{\text{Avaliador}}_{\text{3 opções}}
+\]
+
+%=====================================================================
+\section{Exemplo completo}
+
+Mulher, 30 anos, 163 cm, 62 kg, pouco ativa (o perfil de exemplo do mock).
+
+\textbf{Passo 1 — TMB.}
+\[
+  \text{TMB} = 8{,}95 \cdot 62 + 8{,}87 \cdot 163 - 0{,}70 \cdot 30 - 814{,}3
+             = 554{,}9 + 1445{,}8 - 21{,}0 - 814{,}3 \approx 1165\kcal.
+\]
+
+\textbf{Passo 2 — NAF.} Pouco ativa $\Rightarrow$ NAF $= 1{,}55$.
+
+\textbf{Passo 3 — energia do dia.} $E = 1165 \times 1{,}55 \approx 1806\kcal$. A DRI dava $2194\kcal$:
+o caminho A resulta em cerca de 18\% a menos.
+
+\textbf{Passo 4 — metas pelas regras da DRI.}
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+& \multicolumn{2}{c}{Dia} & \multicolumn{2}{c}{Almoço (35\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Meta & DRI & Caminho A & DRI & Caminho A \\
+\midrule
+Energia (kcal)    & 2194  & 1806  & 768  & 632  \\
+Proteína (g)      & 82,3  & 67,7  & 28,8 & 23,7 \\
+Carboidrato (g)   & 301,7 & 248,4 & 105,6 & 86,9 \\
+Gordura (g)       & 73,1  & 60,2  & 25,6 & 21,1 \\
+Fibra (g)         & 30,7  & 25,3  & 10,7 & 8,9  \\
+Sódio máx. (mg)   & 2300  & 2300  & 805  & 805  \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Passo 5 — o Montador calcula os gramas.} Uma das opções de almoço sugeridas em cada caso (saída real
+do código):
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+DRI (768 kcal)      & frango caipira cozido 120 g, batata 110 g, fava 155 g, pepino 40 g, abacaxi 165 g
+                      $\to$ 774 kcal, sódio 794 mg \\
+Caminho A (632 kcal) & frango grelhado sem pele 100 g, batata 100 g, fava 125 g, alface 25 g, banana 70 g
+                      $\to$ 641 kcal, sódio 682 mg \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+As duas opções atingem 101\% da meta de energia da sua refeição. Com o caminho A, as porções são menores.
+
+\subsection{Todos os níveis de atividade}
+
+\begin{center}
+\begin{tabular}{llrrrr}
+\toprule
+Perfil & Atividade & TMB & DRI (EER) & Caminho A & Diferença \\
+\midrule
+Mulher, 30 a, 163 cm, 62 kg & inativo      & 1165 & 2033 & 1632 & $-20\%$ \\
+                            & pouco ativo  & 1165 & 2194 & 1806 & $-18\%$ \\
+                            & ativo        & 1165 & 2331 & 2039 & $-13\%$ \\
+                            & muito ativo  & 1165 & 2559 & 2331 & $-9\%$  \\
+\midrule
+Homem, 35 a, 175 cm, 78 kg  & inativo      & 1481 & 2611 & 2073 & $-21\%$ \\
+                            & pouco ativo  & 1481 & 2820 & 2295 & $-19\%$ \\
+                            & ativo        & 1481 & 3008 & 2591 & $-14\%$ \\
+                            & muito ativo  & 1481 & 3325 & 2961 & $-11\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A diferença diminui nos níveis mais ativos: de um nível para o seguinte, o NAF adotado sobe
+proporcionalmente mais do que a EER.
+
+\subsection{Efeito colateral positivo: menos opções barradas pelo sódio}
+
+O limite de sódio é fixo ($2300$ mg por dia), mas as porções ficam menores. Por isso, menos combinações
+passam do limite. Para a mulher do exemplo, no almoço:
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+& DRI & Caminho A \\
+\midrule
+Combinações avaliadas           & 12\,288 & 12\,288 \\
+Barradas por excesso de sódio   & 7\,190  & 1\,682 \\
+Consideradas saudáveis          & 2\,551  & 5\,317 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%=====================================================================
+\section{O que foi feito no código}
+
+\subsection{Arquivos alterados}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash\ttfamily\small}p{4.9cm}X}
+\toprule
+\normalfont Arquivo & O que mudou \\
+\midrule
+agents/\allowbreak calculadora\_dri.py & funções \texttt{eer\_2023} e \texttt{tmb\_anjos}, tabelas \texttt{TMB\_ANJOS} e
+  \texttt{NAF}, parâmetro \texttt{metodo} em \texttt{calcular\_dri}; a saída traz as duas energias e,
+  no modo Anjos, a TMB e o NAF usados \\
+servicos/api\_dri.py & aceita o campo opcional \texttt{"metodo"} no \texttt{POST /dri} \\
+agents/cliente\_dri.py & repassa o \texttt{metodo} para a API e para o cálculo local (plano B) \\
+scripts/gerar\_mock\_dri.py\newline mocks/dri.json & duas respostas novas no Mockoon para \texttt{"metodo": "anjos"} \\
+layout/cronograma\_app.py & campo ``Cálculo das calorias'' no formulário e as duas energias mostradas lado a lado \\
+tests/ & 3 testes novos: conta da TMB e do NAF, comparação com a DRI e a página do Streamlit \\
+README.md & documentação do novo campo e das respostas do mock \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{O núcleo da mudança}
+
+\begin{lstlisting}[language=Python]
+TMB_ANJOS = {                       # (constante, peso, altura, idade), em kcal/dia
+    "M": (-450.5, 9.99, 7.14, -2.79),
+    "F": (-814.3, 8.95, 8.87, -0.70),
+}
+NAF = {"inativo": 1.40, "pouco_ativo": 1.55, "ativo": 1.75, "muito_ativo": 2.00}
+
+def tmb_anjos(sexo, idade, altura_cm, peso_kg):
+    a, b_peso, c_altura, d_idade = TMB_ANJOS[sexo]
+    return a + b_peso * peso_kg + c_altura * altura_cm + d_idade * idade
+
+# dentro de calcular_dri(..., metodo="eer2023"):
+kcal_eer   = eer_2023(sexo, idade, altura_cm, peso_kg, atividade)
+kcal_anjos = tmb_anjos(sexo, idade, altura_cm, peso_kg) * NAF[atividade]
+kcal = kcal_anjos if metodo == "anjos" else kcal_eer
+# daqui para baixo, nada mudou: proteína, carboidrato, gordura, fibra
+# e refeições continuam calculados a partir de kcal
+\end{lstlisting}
+
+O padrão continua sendo \texttt{metodo="eer2023"}. Quem não enviar o campo recebe exatamente o mesmo
+resultado de antes, então nada do que já existia quebra.
+
+\subsection{Campos novos na resposta}
+
+\begin{lstlisting}
+"metodo": "anjos",
+"dia": {
+  "energia_kcal": 1806,
+  "energia_por_metodo": {"eer2023": 2194, "anjos": 1806},
+  "tmb_kcal": 1165,          (só no modo anjos)
+  "naf": 1.55,               (só no modo anjos)
+  ...
+}
+\end{lstlisting}
+
+\subsection{Como usar}
+
+\textbf{Em Python:}
+\begin{lstlisting}[language=Python]
+from agents.calculadora_dri import calcular_dri
+calcular_dri(sexo="F", idade=30, altura_cm=163, peso_kg=62,
+             atividade="pouco_ativo", metodo="anjos")
+\end{lstlisting}
+
+\textbf{Pela API} (a real, \texttt{python -m servicos.api\_dri}, ou o Mockoon, na porta 3001):
+\begin{lstlisting}
+curl -X POST localhost:3001/dri -H "Content-Type: application/json" \
+  -d '{"sexo":"F","idade":30,"altura_cm":163,"peso_kg":62,
+       "atividade":"pouco_ativo","metodo":"anjos"}'
+\end{lstlisting}
+
+\textbf{No Streamlit:} no formulário da barra lateral, escolha ``Ajustado para brasileiros (Anjos + FAO)''
+em \emph{Cálculo das calorias}. Abaixo da energia do dia aparecem os dois valores, com a TMB e o NAF.
+
+\textbf{No Mockoon:} as respostas do mock são fixas, como antes. Com \texttt{"metodo": "anjos"}, ele devolve
+a mulher de exemplo (1806 kcal) ou o homem de exemplo (2295 kcal); sem o campo, devolve as metas da DRI.
+
+\subsection{Testes}
+
+Os 24 testes passam (21 sem o Mockoon e mais 3 com ele no ar). Os novos testes conferem:
+\begin{itemize}[leftmargin=1.4em]
+  \item a TMB e a energia da mulher do exemplo ($1165$ e $1806\kcal$) e do homem ativo, feitas à mão;
+  \item que o caminho A dá menos calorias que a DRI, que as duas energias aparecem na resposta e que a fibra
+        continua saindo da energia escolhida;
+  \item que um \texttt{metodo} desconhecido é recusado;
+  \item que o método passa pela API;
+  \item que a página do Streamlit monta o dia com as calorias de Anjos.
+\end{itemize}
+
+%=====================================================================
+\section{Quão confiável é a equação de Anjos}
+
+\subsection{Pontos fortes}
+\begin{itemize}[leftmargin=1.4em]
+  \item Foi publicada na \emph{Public Health Nutrition} (Cambridge University Press), uma revista com revisão
+        por pares.
+  \item A TMB foi \textbf{medida} por calorimetria indireta, e não estimada.
+  \item A amostra é probabilística: os participantes foram sorteados da população, e não escolhidos por
+        conveniência.
+  \item A equação tem bom ajuste ($R^2$ de $0{,}87$ e $0{,}83$), com erro típico de 60 a 70 kcal/dia.
+  \item O resultado confirma mais de duas décadas de estudos brasileiros: as equações internacionais
+        superestimam a TMB de brasileiros.
+  \item Foi comparada depois com outras equações e com medições em 148 adultos do Rio de Janeiro
+        \cite{wahrlich2018}.
+\end{itemize}
+
+\subsection{Limitações}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Uma cidade só.} A amostra é de Niterói, que não representa todas as regiões do país.
+  \item \textbf{Mesmo grupo de pesquisa.} A maior parte da evidência vem dos mesmos autores; falta mais
+        confirmação independente.
+  \item \textbf{O NAF é uma escolha.} A equação cobre só a TMB. O valor de NAF de cada nível foi escolhido pelo
+        grupo dentro das faixas da FAO, e é aí que está a maior incerteza do caminho A.
+  \item \textbf{Erro individual.} O erro de 60--70 kcal vale para a média; para uma pessoa específica a
+        estimativa pode errar mais. Isso vale para qualquer equação, inclusive a EER.
+  \item \textbf{O contraponto.} A EER 2023 foi construída com medições do gasto \emph{total} pelo método da água
+        duplamente marcada, considerado o padrão-ouro. Nenhum dos dois métodos é ``o correto'': são
+        estimativas com pontos fortes diferentes.
+\end{itemize}
+
+\subsection{Como apresentar}
+
+\begin{caixa}
+Oferecemos a opção de calcular as calorias com uma equação desenvolvida para adultos brasileiros
+(Anjos et al.), porque vários estudos mostram que as equações internacionais superestimam o gasto de
+brasileiros. As demais metas seguem as regras da DRI, que continua disponível como padrão. Os dois valores
+aparecem lado a lado para o usuário.
+\end{caixa}
+
+O método não muda o escopo do app: menores de 19 anos, gestantes, lactantes e pessoas com doenças continuam
+sendo encaminhados a um profissional.
+
+%=====================================================================
+\begin{thebibliography}{9}\small
+\bibitem{anjos2014} Anjos LA, Wahrlich V, Vasconcellos MTL. BMR in a Brazilian adult probability sample: the
+  Nutrition, Physical Activity and Health Survey. \emph{Public Health Nutrition}, 17:853--860, 2014
+  (publicado on-line em 2013).
+\bibitem{anjos2013err} Anjos LA, Wahrlich V, Vasconcellos MTL. BMR in a Brazilian adult probability sample
+  --- Corrigendum. \emph{Public Health Nutrition}, 16(8):1526, 2013.
+\bibitem{anjos2008} Anjos LA, Ferreira BCM, Vasconcellos MTL, Wahrlich V. Gasto energético em adultos do
+  município de Niterói, Rio de Janeiro: resultados da PNAFS. \emph{Ciência \& Saúde Coletiva},
+  13(6):1775--1784, 2008.
+\bibitem{wahrlich2001} Wahrlich V, Anjos LA. Validação de equações de predição da taxa metabólica basal em
+  mulheres residentes em Porto Alegre, RS. \emph{Revista de Saúde Pública}, 35(1):39--45, 2001.
+\bibitem{wahrlich2006} Wahrlich V, Anjos LA, Going SB, Lohman TG. Basal metabolic rate of Brazilians living
+  in the Southwestern United States.
+\bibitem{wahrlich2018} Wahrlich V, Anjos LA \emph{et al.} Validity of a population-specific BMR predictive
+  equation for adults from an urban tropical setting. \emph{Clinical Nutrition}, 37(1):208--213, 2018.
+\bibitem{souza2015} Souza DR, Anjos LA, Wahrlich V, Vasconcellos MTL. Energy intake underreporting of adults
+  in a household survey: the impact of using a population specific basal metabolic rate equation.
+  \emph{Cadernos de Saúde Pública}, 31(4):777--786, 2015.
+\bibitem{fao2004} FAO/WHO/UNU. \emph{Human energy requirements}. Food and Nutrition Technical Report
+  Series 1. Roma: FAO, 2004.
+\bibitem{nasem2023} National Academies of Sciences, Engineering, and Medicine. \emph{Dietary Reference
+  Intakes for Energy}. Washington, DC: The National Academies Press, 2023.
+\end{thebibliography}
+
+\end{document}

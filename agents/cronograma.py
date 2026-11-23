@@ -75,7 +75,8 @@ class Cronograma:
     def opcoes(self, refeicao: str, politica: str = "bandit") -> dict:
         metas = self.metas["refeicoes"][refeicao]
         if refeicao not in self._combinacoes:
-            self._combinacoes[refeicao] = self.montador.combinacoes(refeicao, metas)
+            self._combinacoes[refeicao] = self.montador.combinacoes(refeicao, metas,
+                                                                    vetar_item=self.avaliador._veto_item)
         ops, resumo = self.avaliador.tres_opcoes(self._combinacoes[refeicao], refeicao, metas, politica)
         self.mostradas[refeicao] = ops
         return {"refeicao": NOMES_REFEICAO[refeicao], "metas": metas, "avaliacao": resumo,
@@ -177,6 +178,10 @@ class Cronograma:
                     "porcao_tipica_g": float(gramas), "subtipo": subtipo(grupo, novo.descricao),
                     "id_base": "" if pd.isna(novo.id_base) else str(novo.id_base)}
         linha = self.avaliador.avaliar(self.montador.montar_linha(itens, tab, metas), refeicao, metas)
+        if not linha.motivo_veto.iloc[0]:           # as restrições do Montador valem também para a troca
+            motivo = self.montador.fora_das_restricoes(linha.iloc[0], metas)
+            if motivo:
+                linha["motivo_veto"] = motivo
         linha["nota"] = antiga.nota
         return linha
 

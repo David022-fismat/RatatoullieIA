@@ -10,23 +10,31 @@ carne. Com o feijão no lugar da carne, o prato não chega à energia da refeiç
 Os alimentos vêm da despensa (kb/cronograma/despensa.csv): os mais comidos naquela refeição e região na
 POF 2017–2018, com a porção típica de quem come aquilo. Os nutrientes são os da TBCA sem receitas.
 
-AS GRAMAS BATEM AS METAS DA DRI. Feijão, legumes e fruta ficam na porção típica. Proteína e carboidrato
-são multiplicados por fatores f_p e f_c (entre 0,5 e 1,75 vez a porção típica, para a quantidade continuar
-realista), em três passos:
-  1. a proteína começa na porção típica (f_p = 1) e só sobe se o prato não atingir a META MÍNIMA de
-     proteína da refeição:  f_p = max(1, (meta_prot − prot dos outros itens) / prot_p);
-  2. o carboidrato completa a energia:  f_c = (meta_kcal − kcal dos outros itens − f_p·kcal_p) / kcal_c;
-  3. se o carboidrato bateu no limite (0,5 ou 1,75), a proteína ajusta o que ainda falta ou sobra de
-     energia, sem descer abaixo do necessário para a meta de proteína.
-(kcal_p, prot_p: energia e proteína da porção típica do item de proteína; kcal_c, prot_c: idem para o
-carboidrato.) As gramas são arredondadas de 5 em 5.
-Antes disso, todas as porções típicas são multiplicadas pela ESCALA da pessoa: a energia da refeição dividida
-pela de um adulto de referência de 2.000 kcal/dia (entre 0,75 e 1,6). As porções da POF são as de um adulto
-médio; quem precisa de 3.000 kcal come porções maiores de tudo, inclusive feijão, legumes e fruta. Combinações que nem assim chegam perto da energia
-(itens muito leves ou muito pesados) continuam na lista, e o Avaliador as descarta pela nota de bem-estar.
+AS GRAMAS BATEM AS METAS DA DRI E RESPEITAM AS RESTRIÇÕES DO PRATO. Cada alimento começa na porção típica
+da POF multiplicada pela ESCALA da pessoa (energia do dia / 2.000 kcal, entre 0,75 e 1,6). Depois:
+  * frutas e legumes: se o prato tiver menos que a parte da refeição nos 400 g/dia da OMS (400 g × fração
+    da refeição), essas porções crescem até atingir o mínimo (no máximo 1,75 vez);
+  * proteína e carboidrato são multiplicados por fatores f_p e f_c (entre 0,5 e 1,75). A energia tem de
+    ser exatamente a meta, e isso amarra f_p a f_c (uma reta). Cada restrição deixa só um intervalo de f_c:
+      - f_p e f_c entre 0,5 e 1,75;
+      - proteína entre o mínimo da DRI (o maior entre 0,8 g/kg e 10% da energia, na parte da refeição) e
+        35% da energia. A META de proteína (15% da energia) não é obrigatória aqui: ela entra na nota do
+        Avaliador;
+      - carboidrato entre 45% e 65% da energia;
+      - gordura entre 20% e 35% da energia (faixas AMDR da DRI, aplicadas a cada refeição);
+      - sódio até 1,25 × o limite da refeição (o mesmo limite da trava do Avaliador);
+    Dentro do intervalo que sobra, f_c é escolhido para deixar f_p o mais perto possível de 1 (a proteína
+    muda o mínimo possível). Se o intervalo é vazio, a combinação não serve e sai da lista.
+As gramas são arredondadas de 5 em 5, e o prato é conferido de novo depois do arredondamento.
+Se sobrarem menos de 20 combinações, o Montador relaxa em dois níveis e avisa no log: primeiro tira as faixas de
+macronutrientes; se ainda nada couber, mantém só os limites das porções (a energia pode não fechar, e o
+Avaliador ainda veta pelo sódio).
+Restrições e "não gosta" da pessoa (vetar_item) são aplicados antes, para as contas valerem só para o que a
+pessoa pode comer.
 
 O Montador não escolhe nada: entrega TODAS as combinações com gramas e nutrientes. Quem veta, dá nota e
 escolhe as 3 opções é o Avaliador (agents/avaliador_ingredientes.py).
+Em docs/planejador.pdf, capítulo 4, estão a notação e a dedução das equações.
 """
 from __future__ import annotations
 
@@ -53,6 +61,13 @@ FATOR_MIN, FATOR_MAX = 0.5, 1.75
 KCAL_REFERENCIA = 2000                     # as porções típicas da POF são de um adulto médio
 ESCALA_MIN, ESCALA_MAX = 0.75, 1.6
 NUTRIENTES = ["energia_kcal", "proteina_g", "carboidrato_total_g", "lipidios_g", "fibra_g", "sodio_mg"]
+# faixas aceitáveis de macronutrientes (AMDR da DRI), em fração da energia, e kcal por grama
+FAIXAS_MACRO = {"proteina_g": (0.10, 0.35, 4), "carboidrato_total_g": (0.45, 0.65, 4), "lipidios_g": (0.20, 0.35, 9)}
+FLV_DIA_G = 400                            # OMS: pelo menos 400 g de frutas e hortaliças por dia
+GRUPOS_FLV = ("legumes", "fruta")
+TOLERANCIA = 0.02                          # folga ao conferir um prato pronto (arredondamento de 5 g, trocas)
+SODIO_VETO = 1.25                          # sódio até 1,25 × o limite da refeição (o Avaliador usa o mesmo)
+MIN_COMBINACOES = 20                       # com menos que isso, o Montador relaxa um nível
 
 # subtipos: o que a pessoa pode gostar ou não (são as características que o bandit do Avaliador aprende)
 SUBTIPOS = {
@@ -95,6 +110,11 @@ def serve_no_prato(descricao):
     return not FORA_DO_PRATO.search(n)
 
 
+def proteina_minima(metas):
+    """Mínimo de proteína da refeição pela DRI. Metas antigas (sem proteina_g_min) usam a meta."""
+    return metas.get("proteina_g_min", metas["proteina_g"])
+
+
 def sem_acento(t):
     return "".join(c for c in unicodedata.normalize("NFKD", str(t).lower()) if not unicodedata.combining(c))
 
@@ -123,13 +143,20 @@ class MontadorIngredientes:
         return self.d[(self.d.refeicao == refeicao) & (self.d.grupo == grupo)].reset_index(drop=True)
 
     # ---------------------------------------------------------------- combinações com gramas ajustadas
-    def combinacoes(self, refeicao: str, metas: dict) -> pd.DataFrame:
+    def combinacoes(self, refeicao: str, metas: dict, vetar_item=None) -> pd.DataFrame:
         """metas: as da refeição vindas da calculadora DRI (energia_kcal, proteina_g, fibra_g, sodio_mg_max...).
+        vetar_item: função (linha da despensa) -> motivo ou None, com as restrições e o "não gosta" da pessoa
+        (o Cronograma passa a do Avaliador). Os alimentos vetados saem ANTES das contas, para que as
+        restrições do prato sejam aplicadas só ao que a pessoa pode comer.
         Devolve uma linha por combinação, com as gramas de cada item e os totais de nutrientes."""
         grupos = GRUPOS_REFEICAO[refeicao]
         tabelas = [self.itens(refeicao, g) for g in grupos]
         if any(t.empty for t in tabelas):
             raise ValueError(f"despensa sem itens para {refeicao} em {self.regiao}")
+        if vetar_item is not None:
+            filtradas = [t[[not vetar_item(r) for _, r in t.iterrows()]].reset_index(drop=True) for t in tabelas]
+            if all(len(t) for t in filtradas):      # se um grupo inteiro sai, o Avaliador veta e explica
+                tabelas = filtradas
         idx = np.array(list(itertools.product(*[range(len(t)) for t in tabelas])))      # (n, grupos)
         codigos = np.column_stack([t.codigo.to_numpy()[idx[:, k]] for k, t in enumerate(tabelas)])
         distintos = np.array([len(set(c)) == len(c) for c in codigos])   # o mesmo alimento em 2 grupos: fora
@@ -140,26 +167,55 @@ class MontadorIngredientes:
         por100 = {c: np.column_stack([t[c].to_numpy()[idx[:, k]] for k, t in enumerate(tabelas)]) / 100
                   for c in NUTRIENTES}
 
-        fator = np.ones_like(porcao)
+        n_total = len(idx)
         ip, ic = grupos.index("proteina"), grupos.index("carboidrato")
         fixos = [k for k in range(len(grupos)) if k not in (ip, ic)]
+        # frutas e legumes: no mínimo a parte da refeição nos 400 g/dia da OMS
+        iflv = [k for k, g in enumerate(grupos) if g in GRUPOS_FLV]
+        f_v = np.ones(n_total)
+        if iflv:
+            g_flv = porcao[:, iflv].sum(1)
+            f_v = np.maximum(1, FLV_DIA_G * metas.get("fracao", 0.3) / np.maximum(g_flv, 1e-6))
+            porcao[:, iflv] *= np.minimum(f_v, FATOR_MAX)[:, None]
+        ok_flv = f_v <= FATOR_MAX + 1e-9
+
+        # nível 1: todas as restrições; 2: sem as faixas de macronutrientes (o resto vale);
+        # 3: só os limites dos fatores
+        nivel = 0
+        for nivel, macros in ((1, True), (2, False)):
+            lo, hi, alvo = self._intervalo_fc(grupos, porcao, por100, metas, macros=macros)
+            viavel = ok_flv & (lo <= hi)
+            if viavel.sum() >= min(MIN_COMBINACOES, n_total):
+                break
+        else:
+            nivel = 3
+            lo, hi = np.full(n_total, FATOR_MIN), np.full(n_total, FATOR_MAX)
+            viavel = np.ones(n_total, bool)
+        fc = np.clip(alvo, lo, hi)                       # f_p o mais perto possível de 1
         kcal = por100["energia_kcal"] * porcao
-        prot = por100["proteina_g"] * porcao
-        kp, kc, pp, pc = kcal[:, ip], kcal[:, ic], prot[:, ip], prot[:, ic]
-        alvo_e = metas["energia_kcal"] - kcal[:, fixos].sum(1)
-        alvo_p = metas["proteina_g"] - prot[:, fixos].sum(1)
-        eps = 1e-6
-        # 1. proteína: porção típica, ou mais se faltar proteína (com o carboidrato na porção típica)
-        fp_min = np.clip((alvo_p - pc) / np.maximum(pp, eps), 1, FATOR_MAX)
-        fp = fp_min.copy()
-        # 2. carboidrato completa a energia
-        fc = np.clip((alvo_e - fp * kp) / np.maximum(kc, eps), FATOR_MIN, FATOR_MAX)
-        # 3. o que o carboidrato não conseguiu, a proteína ajusta (sem ficar abaixo do mínimo de proteína)
-        fp = np.clip((alvo_e - fc * kc) / np.maximum(kp, eps), np.minimum(fp_min, 1), FATOR_MAX)
-        fp = np.maximum(fp, np.where(pp > eps, np.minimum(fp_min, FATOR_MAX), FATOR_MIN))
+        resto = metas["energia_kcal"] - kcal[:, fixos].sum(1)
+        fp = (resto - fc * kcal[:, ic]) / np.maximum(kcal[:, ip], 1e-6)
+        if nivel == 3:
+            fp = np.clip(fp, FATOR_MIN, FATOR_MAX)      # aqui a energia pode não fechar
+        fator = np.ones_like(porcao)
         fator[:, ip], fator[:, ic] = fp, fc
         gramas = np.maximum(np.round(porcao * fator / 5) * 5, 5)
 
+        descartadas = {"frutas_e_legumes": int((~ok_flv).sum()) if nivel < 3 else 0,
+                       "faixas": int((ok_flv & ~(lo <= hi)).sum()) if nivel < 3 else 0}
+        idx, gramas = idx[viavel], gramas[viavel]
+        por100 = {c: v[viavel] for c, v in por100.items()}
+        # confere de novo depois do arredondamento de 5 g (em porções pequenas ele pode tirar o prato da faixa)
+        passa = np.ones(len(idx), bool)
+        if nivel < 3:
+            tot = {c: (por100[c] * gramas).sum(1) for c in NUTRIENTES}
+            g_flv = gramas[:, iflv].sum(1) if iflv else None
+            passa = self._respeita(tot, g_flv, metas, macros=(nivel == 1))
+            if not passa.any():                          # o arredondamento derrubou todas: mantém
+                passa[:] = True
+        descartadas["arredondamento"] = int((~passa).sum())
+        idx, gramas = idx[passa], gramas[passa]
+        por100 = {c: v[passa] for c, v in por100.items()}
         totais = {c: (por100[c] * gramas).sum(1) for c in NUTRIENTES}
         registros = [t.to_dict("records") for t in tabelas]
         linhas = []
@@ -184,9 +240,85 @@ class MontadorIngredientes:
             df[col] = list(np.column_stack([t[col].to_numpy()[idx[:, k]] for k, t in enumerate(tabelas)]))
         df["nutriscore"] = list(np.column_stack([t.nutriscore.to_numpy()[idx[:, k]] for k, t in enumerate(tabelas)]))
         df.attrs["escala"] = round(escala, 2)
-        self.log.append(f"{refeicao}: {len(df)} combinações ({' × '.join(str(len(t)) for t in tabelas)}), "
-                        f"porções × {escala:.2f}")
+        df.attrs["descartadas"] = descartadas
+        df.attrs["nivel_restricoes"] = nivel
+        aviso = {2: " — AVISO: poucas cabiam nas faixas de macronutrientes; faixas relaxadas",
+                 3: " — AVISO: poucas fechavam a energia com proteína e sódio; só os limites das porções valem"}
+        self.log.append(f"{refeicao}: {len(df)} de {n_total} combinações respeitam as restrições "
+                        f"({' × '.join(str(len(t)) for t in tabelas)}), porções × {escala:.2f}"
+                        + aviso.get(nivel, ""))
         return df
+
+    @staticmethod
+    def _intervalo_fc(grupos, porcao, por100, metas, macros=True):
+        """Intervalo [lo, hi] de f_c em que todas as restrições valem, com a energia exatamente na meta.
+        Com energia fixa, f_p = (resto − f_c·e_c) / e_p; então cada nutriente do prato é a + b·f_c, e cada
+        faixa [L, U] vira um intervalo de f_c. Devolve também o f_c que deixaria f_p = 1."""
+        ip, ic = grupos.index("proteina"), grupos.index("carboidrato")
+        fixos = [k for k in range(len(grupos)) if k not in (ip, ic)]
+        eps = 1e-6
+        E = metas["energia_kcal"]
+        kcal = por100["energia_kcal"] * porcao
+        e_p, e_c = np.maximum(kcal[:, ip], eps), np.maximum(kcal[:, ic], eps)
+        resto = E - kcal[:, fixos].sum(1)
+        n = len(resto)
+        lo = np.full(n, FATOR_MIN)
+        hi = np.full(n, FATOR_MAX)
+        lo = np.maximum(lo, (resto - FATOR_MAX * e_p) / e_c)          # f_p <= 1,75
+        hi = np.minimum(hi, (resto - FATOR_MIN * e_p) / e_c)          # f_p >= 0,5
+        p_min = proteina_minima(metas)
+        faixas = {"proteina_g": (p_min, np.inf)}
+        if "sodio_mg_max" in metas:
+            faixas["sodio_mg"] = (-np.inf, SODIO_VETO * metas["sodio_mg_max"])
+        if macros:
+            faixas.update({c: (mn * E / kc, mx * E / kc) for c, (mn, mx, kc) in FAIXAS_MACRO.items()})
+            faixas["proteina_g"] = (max(p_min, faixas["proteina_g"][0]), faixas["proteina_g"][1])
+        for c, (L, U) in faixas.items():
+            nut = por100[c] * porcao
+            a = nut[:, fixos].sum(1) + nut[:, ip] * resto / e_p
+            b = nut[:, ic] - nut[:, ip] * e_c / e_p
+            with np.errstate(divide="ignore", invalid="ignore"):
+                b_seguro = np.where(b == 0, 1, b)
+                l1 = np.where(b > 0, (L - a) / b_seguro, np.where(b < 0, (U - a) / b_seguro, -np.inf))
+                h1 = np.where(b > 0, (U - a) / b_seguro, np.where(b < 0, (L - a) / b_seguro, np.inf))
+            fora = (b == 0) & ((a < L) | (a > U))
+            lo, hi = np.maximum(lo, l1), np.minimum(hi, h1)
+            hi = np.where(fora, -np.inf, hi)
+        return lo, hi, (resto - e_p) / e_c
+
+    @staticmethod
+    def _respeita(tot, g_flv, metas, macros=True):
+        """Quais pratos prontos respeitam as restrições (com folga de 2% por causa do arredondamento)."""
+        E = np.maximum(tot["energia_kcal"], 1e-6)
+        ok = tot["proteina_g"] >= (1 - TOLERANCIA) * proteina_minima(metas)
+        if macros:
+            for c, (mn, mx, kc) in FAIXAS_MACRO.items():
+                frac = kc * tot[c] / E
+                ok &= (frac >= mn - TOLERANCIA) & (frac <= mx + TOLERANCIA)
+        if g_flv is not None:
+            ok &= g_flv >= (1 - TOLERANCIA) * FLV_DIA_G * metas.get("fracao", 0.3) - 5
+        if "sodio_mg_max" in metas:                     # sem folga: acima disso o Avaliador veta
+            ok &= tot["sodio_mg"] <= SODIO_VETO * metas["sodio_mg_max"]
+        return ok
+
+    @staticmethod
+    def fora_das_restricoes(linha: pd.Series, metas: dict) -> str:
+        """Confere um prato pronto (ex.: depois de uma troca pelo SOM). Devolve "" se respeita as
+        restrições do Montador, ou o motivo. Usa uma folga de 2% por causa do arredondamento."""
+        E = float(linha["energia_kcal"]) or 1.0
+        # (os totais da tabela vêm arredondados a 0,1; a folga extra de 0,05 g / 0,1% evita falso alarme)
+        if float(linha["proteina_g"]) < (1 - TOLERANCIA) * proteina_minima(metas) - 0.05:
+            return "proteína abaixo do mínimo da DRI"
+        for c, (mn, mx, kc) in FAIXAS_MACRO.items():
+            frac = kc * float(linha[c]) / E
+            if frac < mn - TOLERANCIA - 0.001 or frac > mx + TOLERANCIA + 0.001:
+                nome = {"proteina_g": "proteína", "carboidrato_total_g": "carboidrato", "lipidios_g": "gordura"}[c]
+                return f"{nome} fora da faixa ({100 * frac:.0f}% da energia; aceito {100 * mn:.0f}–{100 * mx:.0f}%)"
+        flv = sum(i["gramas"] for i in linha["itens"] if i["grupo"] in GRUPOS_FLV)
+        minimo = FLV_DIA_G * metas.get("fracao", 0.3)
+        if any(i["grupo"] in GRUPOS_FLV for i in linha["itens"]) and flv < (1 - TOLERANCIA) * minimo - 5:
+            return f"frutas e legumes abaixo do mínimo ({flv:.0f} g; mínimo {minimo:.0f} g)"
+        return ""
 
     # ---------------------------------------------------------------- uma combinação montada à mão (troca pelo SOM)
     @staticmethod

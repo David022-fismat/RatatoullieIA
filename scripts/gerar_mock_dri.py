@@ -57,10 +57,10 @@ def rota(metodo, caminho, doc, respostas):
             "responses": respostas, "responseMode": None, "streamingMode": None, "streamingInterval": 0}
 
 
-def exemplo(perfil):
-    metas = calcular_dri(**perfil)
+def exemplo(perfil, metodo="eer2023"):
+    metas = calcular_dri(**perfil, metodo=metodo)
     descr = (f"{'mulher' if perfil['sexo'] == 'F' else 'homem'} de {perfil['idade']} anos, "
-             f"{perfil['altura_cm']} cm, {perfil['peso_kg']} kg, {perfil['atividade']}")
+             f"{perfil['altura_cm']} cm, {perfil['peso_kg']} kg, {perfil['atividade']}, método {metodo}")
     metas["fonte"] = f"mockoon (exemplo fixo: {descr})"
     return metas
 
@@ -71,7 +71,8 @@ def main():
         rota("get", "", "Página inicial: lista as rotas (para quem abre o endereço no navegador).",
              [resposta("rotas", 200, {"api": "calculadora DRI (mock do Mockoon)", "rotas": {
                  "GET /saude": "verifica se está no ar",
-                 "POST /dri": "metas do dia e por refeição; corpo: sexo, idade, altura_cm, peso_kg, atividade"}},
+                 "POST /dri": "metas do dia e por refeição; corpo: sexo, idade, altura_cm, peso_kg, atividade "
+                              "(e metodo opcional: eer2023 ou anjos)"}},
                  padrao=True)]),
         rota("get", "saude", "Verifica se a API está no ar.",
              [resposta("no ar", 200, {"status": "ok", "fonte": "mockoon"}, padrao=True)]),
@@ -89,6 +90,9 @@ def main():
             resposta("faltou campo", 422, {"tipo": "invalido", "erro": "faltam campos: sexo, idade, altura_cm, "
                      "peso_kg e atividade são obrigatórios"},
                      [regra("body", c, "", "null") for c in ("sexo", "idade", "altura_cm", "peso_kg", "atividade")]),
+            resposta("mulher de exemplo (Anjos)", 200, exemplo(MULHER, "anjos"),
+                     [regra("body", "metodo", "anjos"), regra("body", "sexo", "^[Ff]", "regex")], operador="AND"),
+            resposta("homem de exemplo (Anjos)", 200, exemplo(HOMEM, "anjos"), [regra("body", "metodo", "anjos")]),
             resposta("mulher de exemplo", 200, exemplo(MULHER), [regra("body", "sexo", "^[Ff]", "regex")]),
             resposta("homem de exemplo (padrão)", 200, exemplo(HOMEM), padrao=True),
         ]),

@@ -46,6 +46,30 @@ def test_macros_dentro_das_faixas():
     assert sum(r["energia_kcal"] for r in m["refeicoes"].values()) == pytest.approx(kcal, abs=3)
 
 
+def test_anjos_tmb_vezes_naf():
+    # mulher, pouco ativa: TMB = 8,95·62 + 8,87·163 − 0,70·30 − 814,3 ≈ 1165 kcal; × NAF 1,55 ≈ 1806 kcal
+    m = calcular_dri(**MULHER, metodo="anjos")
+    tmb = 8.95 * 62 + 8.87 * 163 - 0.70 * 30 - 814.3
+    assert m["dia"]["tmb_kcal"] == round(tmb) == 1165
+    assert m["dia"]["naf"] == 1.55
+    assert m["dia"]["energia_kcal"] == round(tmb * 1.55) == 1806
+    assert m["metodo"] == "anjos" and "Anjos" in m["fonte"]
+    # homem, ativo: TMB = 9,99·78 + 7,14·175 − 2,79·35 − 450,5; × NAF 1,75
+    assert calcular_dri(**HOMEM, metodo="anjos")["dia"]["energia_kcal"] == round(
+        (9.99 * 78 + 7.14 * 175 - 2.79 * 35 - 450.5) * 1.75)
+
+
+def test_anjos_da_menos_que_a_dri_e_mostra_os_dois():
+    for perfil in (MULHER, HOMEM):
+        dri, anjos = calcular_dri(**perfil), calcular_dri(**perfil, metodo="anjos")
+        assert anjos["dia"]["energia_kcal"] < dri["dia"]["energia_kcal"]
+        assert dri["dia"]["energia_por_metodo"] == anjos["dia"]["energia_por_metodo"]
+        # macros e refeições continuam saindo da energia escolhida
+        assert anjos["dia"]["fibra_g"] == round(14 * anjos["dia"]["energia_kcal"] / 1000, 1)
+    with pytest.raises(ValueError):
+        calcular_dri(**MULHER, metodo="outro")
+
+
 @pytest.mark.parametrize("extra", [{"idade": 17}, {"gestante": True}, {"amamentando": True}])
 def test_fora_do_escopo(extra):
     with pytest.raises(ForaDoEscopo):
@@ -73,6 +97,8 @@ def api_real(monkeypatch):
 def test_api_real_devolve_o_mesmo_que_a_calculadora(api_real):
     metas = obter_metas(MULHER)
     assert metas["dia"] == calcular_dri(**MULHER)["dia"]
+    anjos = obter_metas({**MULHER, "metodo": "anjos"})          # o método passa pela API
+    assert anjos["dia"]["energia_kcal"] == calcular_dri(**MULHER, metodo="anjos")["dia"]["energia_kcal"]
 
 
 def test_api_real_recusa_menor_de_idade(api_real):
@@ -125,10 +151,15 @@ def test_montador_bate_a_energia_e_a_proteina(metas):
 
 def test_trava_vegetariano_e_nao_gosta(metas):
     m = MontadorIngredientes(regiao="Sudeste")
-    df = m.combinacoes("almoco", metas["almoco"])
     av = AvaliadorIngredientes(restricoes=["vegetariano"], nao_gosta=["tomate"])
+    # sem as restrições, o Montador monta para todos os alimentos e o Avaliador veta os proibidos
+    df = m.combinacoes("almoco", metas["almoco"])
+    _, resumo = av.tres_opcoes(df, "almoco", metas["almoco"])
+    assert resumo["vetadas"] > 0
+    # com as restrições, o Montador só monta com o que a pessoa pode comer (é o que o Cronograma faz)
+    df = m.combinacoes("almoco", metas["almoco"], vetar_item=av._veto_item)
     ops, resumo = av.tres_opcoes(df, "almoco", metas["almoco"])
-    assert len(ops) == 3 and resumo["vetadas"] > 0
+    assert len(ops) == 3
     for itens in ops.itens:
         for i in itens:
             assert "tomate" not in i["alimento"].lower()
@@ -184,3 +215,27 @@ def test_troca_respeita_restricao():
     c.opcoes("almoco")
     for x in c.substitutos("almoco", 0, "proteina")["substitutos"]:
         assert not re.search(r"carne|frango|peixe|boi|porco|linguica", x["nome"].lower())
+
+
+def test_montador_respeita_as_restricoes_do_prato(metas):
+    """Energia na meta, proteína acima do mínimo da DRI, macronutrientes nas faixas e frutas e legumes
+    acima do mínimo da OMS, depois do arredondamento (folga de 2%)."""
+    from agents.montador_ingredientes import FAIXAS_MACRO, FLV_DIA_G, GRUPOS_FLV, proteina_minima
+    m = MontadorIngredientes(regiao="Brasil")
+    for refeicao, mt in metas.items():
+        df = m.combinacoes(refeicao, mt)
+        assert len(df) > 0 and df.attrs["nivel_restricoes"] == 1
+        assert (df.desvio_energia.abs() <= 0.05).all()
+        assert (df.proteina_g >= 0.98 * proteina_minima(mt) - 0.05).all()
+        for c, (mn, mx, kc) in FAIXAS_MACRO.items():
+            frac = kc * df[c] / df.energia_kcal
+            assert frac.between(mn - 0.021, mx + 0.021).all(), c
+        flv = df.itens.map(lambda it: sum(i["gramas"] for i in it if i["grupo"] in GRUPOS_FLV))
+        assert (flv >= 0.98 * FLV_DIA_G * mt["fracao"] - 5).all()
+        assert all(MontadorIngredientes.fora_das_restricoes(df.iloc[i], mt) == "" for i in range(0, len(df), 50))
+
+
+def test_montador_relaxa_quando_nada_cabe(metas):
+    mt = dict(metas["almoco"], proteina_g_min=500)           # mínimo impossível: nenhuma combinação cabe
+    df = MontadorIngredientes(regiao="Brasil").combinacoes("almoco", mt)
+    assert df.attrs["nivel_restricoes"] == 3 and len(df) > 0
